@@ -668,7 +668,8 @@ Code sits in `MacOS` and data in `Resources`, as `codesign` requires.
 * **The worker stub must be bare.** A stub with its PHAR still appended is refused, because signing it would corrupt
   the PHAR.
 * **`Info.plist` is generated** from the manifest and `--app-version` (one to three integers). Add your own keys with
-  `infoPlist`. Keys the packager computes cannot be overridden.
+  `infoPlist`. Keys the packager computes cannot be overridden, except `CFBundleName` (the app-menu title): it is the
+  whole manifest title unless `infoPlist` sets a shorter one (shell-packager 0.6.1 and later).
 * **Signing comes from the environment, never the configuration**: `MACOS_SIGN_IDENTITY` (a "Developer ID Application:
   …" identity name). Without it the build is signed *ad hoc*, which runs on the machine that built it but is blocked by
   Gatekeeper elsewhere. To sign nothing at all, see [Unsigned builds](#unsigned-builds). Everything is signed inside out (stub, shell, bundle) with the **hardened runtime**, so an
