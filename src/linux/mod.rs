@@ -54,6 +54,8 @@ pub enum UserEvent {
     SetTheme(Theme),
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
+    /// A second launch, or a deep link: bring the window forward, and give the page the URL.
+    Open(Option<String>),
     Quit,
     #[cfg(all(feature = "automation", debug_assertions))]
     Automation(crate::automation::Command),
@@ -75,6 +77,16 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // The single instance answers from the start, so a second launch is never kept waiting for
+    // the window.
+    let deep_links = launch.deep_links.clone();
+    if let Some(links) = &deep_links {
+        let open_proxy = Mutex::new(proxy.clone());
+        links.serve(move |url| {
+            let _ = open_proxy.lock().unwrap().send_event(UserEvent::Open(url));
+        });
+    }
 
     let mut builder = WindowBuilder::new()
         .with_title(&manifest.title)
@@ -204,6 +216,10 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         supervisor.clone(),
     )
     .with_frame_guard(manifest.webview.frame_guard);
+    let bridge = match &deep_links {
+        Some(links) => bridge.with_open_urls(links.queue.clone()),
+        None => bridge,
+    };
     let respond_proxy = Mutex::new(proxy.clone());
     let scheme = scheme::Scheme::new(
         bridge,
@@ -320,6 +336,9 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             if let Some(channel) = &_automation {
                 channel.close();
             }
+            if let Some(links) = &deep_links {
+                links.close();
+            }
             window.set_visible(false);
             supervisor.shutdown();
             exit.set(code);
@@ -371,6 +390,24 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 // and no prompt, because the window asking is the focused one.
                 gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD)
                     .request_text(move |_, text| done(text.map(str::to_owned)));
+            }
+            Event::UserEvent(UserEvent::Open(url)) => {
+                // Under Wayland (GNOME in particular) focus-stealing prevention may let the
+                // window only flash its taskbar entry; that is the compositor's decision.
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                if let (Some(links), Some(url)) = (&deep_links, url) {
+                    log.line("shell", "deep link received");
+                    links.queue.push(url.clone());
+                    webview.evaluate_javascript(
+                        &crate::deeplink::dispatch_script(&url),
+                        None,
+                        None,
+                        gio::Cancellable::NONE,
+                        |_| {},
+                    );
+                }
             }
             Event::UserEvent(UserEvent::Quit) => stop(control_flow, exit.get()),
             _ => {}

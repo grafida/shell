@@ -184,6 +184,28 @@
                 }
             }
         },
+        "deepLinks": {
+            "description": "Opt in to deep links: URLs of these schemes (myapp://…) the operating system hands to the app. Also makes the app single-instance. Absent: the feature is off.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["schemes"],
+            "properties": {
+                "schemes": {
+                    "description": "The URL schemes the app answers to: lowercase, never a web or built-in scheme, never the manifest's own `scheme`.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9+.-]{1,31}$",
+                        "not": {
+                            "enum": ["about", "blob", "data", "file", "ftp", "http", "https", "javascript", "mailto", "resource", "view-source", "ws", "wss"]
+                        }
+                    }
+                }
+            }
+        },
         "logDir": {
             "description": "\"auto\" for the platform log directory, or a path (a relative one is resolved against the worker's working directory). The shell's own log and the worker's stderr go there, rotated.",
             "type": "string",

@@ -6,6 +6,8 @@
 //! grafida-shell --dev [APP_DIR]      dev: APP_DIR/shell.json, worker = its dev.worker, cwd = APP_DIR
 //!               --manifest PATH      use this manifest instead
 //!               --automation         debug builds with the `automation` feature only
+//! grafida-shell URL                  only when the manifest has `deepLinks`: a URL of one of its
+//!                                    schemes (how Linux's `%u` and a direct call deliver one)
 //! ```
 
 use std::{
@@ -14,17 +16,19 @@ use std::{
 };
 
 use crate::{
+    deeplink::DeepLinks,
     manifest::{self, Manifest, ManifestError},
     supervisor::WorkerCommand,
 };
 
 pub const USAGE: &str = "\
-Usage: grafida-shell [--dev [APP_DIR]] [--manifest PATH] [--automation]
+Usage: grafida-shell [--dev [APP_DIR]] [--manifest PATH] [--automation] [URL]
 
   --dev [APP_DIR]   Run an app from its source tree: read APP_DIR/shell.json (default: the
                     current directory) and start the manifest's dev.worker command there.
   --manifest PATH   Read this manifest instead.
   --automation      Open the loopback automation channel (debug builds only).
+  URL               A deep link, for apps whose manifest has `deepLinks`.
   --version         Print the shell and protocol versions.
   --help            Print this text.";
 
@@ -41,6 +45,8 @@ pub struct Options {
     pub dev: Option<PathBuf>,
     pub manifest: Option<PathBuf>,
     pub automation: bool,
+    /// The one positional argument, checked against the manifest's `deepLinks` once it is loaded.
+    pub url: Option<String>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
@@ -65,6 +71,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
                 options.manifest = Some(PathBuf::from(path));
             }
             Some("--automation") => options.automation = true,
+            // One positional argument is a deep link, if the manifest has any; it is judged then.
+            Some(url) if !url.starts_with('-') && options.url.is_none() => {
+                options.url = Some(url.to_owned());
+            }
             _ => return Err(format!("unknown argument: {}", arg.to_string_lossy())),
         }
     }
@@ -79,6 +89,10 @@ pub struct Launch {
     pub worker: WorkerCommand,
     pub dev: bool,
     pub automation: bool,
+    /// The manifest's `deepLinks`; `None` when the app has none.
+    pub deep_links: Option<DeepLinks>,
+    /// The deep link given on the command line, already checked.
+    pub open_url: Option<String>,
 }
 
 #[derive(Debug)]
@@ -90,6 +104,9 @@ pub enum LaunchError {
     /// worker's name, the path it was looked for at).
     MissingWorker(String, String, PathBuf),
     Other(String),
+    /// The command line has an argument this app does not take; the caller prints it with the usage
+    /// and exits 78, as for any unknown argument.
+    BadArgument(String),
 }
 
 impl LaunchError {
@@ -119,6 +136,7 @@ impl std::fmt::Display for LaunchError {
                 path.display()
             ),
             LaunchError::Other(e) => f.write_str(e),
+            LaunchError::BadArgument(arg) => write!(f, "unknown argument: {arg}"),
         }
     }
 }
@@ -146,6 +164,22 @@ impl Options {
 
         let manifest = Manifest::load(&manifest_path)
             .map_err(|e| LaunchError::Manifest(manifest_path.clone(), e))?;
+
+        // A positional argument is a deep link: only for an app that has them, and only one of
+        // its schemes. Anything else is an unknown argument, as it always was.
+        let deep_links = manifest
+            .deep_links
+            .as_ref()
+            .map(|d| DeepLinks::new(d.schemes.clone()));
+        let open_url = match (&self.url, &deep_links) {
+            (None, _) => None,
+            (Some(url), Some(links)) => Some(
+                links
+                    .accept(url)
+                    .ok_or_else(|| LaunchError::BadArgument(url.clone()))?,
+            ),
+            (Some(url), None) => return Err(LaunchError::BadArgument(url.clone())),
+        };
 
         let worker = match &self.dev {
             Some(dir) => {
@@ -199,6 +233,8 @@ impl Options {
             worker,
             dev: self.dev.is_some(),
             automation: self.automation,
+            deep_links,
+            open_url,
         })
     }
 }
@@ -337,6 +373,90 @@ mod tests {
         assert_eq!(o.manifest, Some(PathBuf::from("/x/shell.json")));
         assert!(args(&["--frobnicate"]).is_err());
         assert!(args(&["--manifest"]).is_err());
+    }
+
+    #[test]
+    fn one_positional_argument_is_kept_for_the_manifest_to_judge() {
+        let Ok(Command::Run(o)) = args(&["myapp://ticket/1"]) else {
+            panic!()
+        };
+        assert_eq!(o.url.as_deref(), Some("myapp://ticket/1"));
+        let Ok(Command::Run(o)) = args(&["--dev", "myapp://x"]) else {
+            // `--dev` takes a following non-option as its directory, as it always has.
+            panic!()
+        };
+        assert_eq!(o.dev, Some(PathBuf::from("myapp://x")));
+        assert!(args(&["myapp://a", "myapp://b"]).is_err(), "only one");
+        assert!(args(&["--frobnicate", "myapp://a"]).is_err());
+    }
+
+    const DEEP: &str = r#"{"id":"app.t","title":"T","scheme": "shell",
+        "window":{"width":10,"height":10},"worker":{"binary":"t-worker"},
+        "dev":{"worker":["php","w.php"]},"deepLinks":{"schemes":["myapp"]}}"#;
+
+    fn with_url(url: &str) -> Options {
+        Options {
+            url: Some(url.into()),
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn a_deep_link_argument_needs_a_manifest_that_has_deep_links() {
+        let dir = app_dir(MANIFEST);
+        let o = Options {
+            dev: Some(dir.clone()),
+            ..with_url("myapp://x")
+        };
+        let err = o.resolve(Path::new("/x")).unwrap_err();
+        assert!(matches!(err, LaunchError::BadArgument(a) if a == "myapp://x"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_deep_link_argument_is_kept_when_its_scheme_is_listed_and_refused_otherwise() {
+        let dir = app_dir(DEEP);
+        for (url, ok) in [
+            ("myapp://ticket/1?import=moira", true),
+            ("MyApp://x", true),
+            ("https://example.com", false),
+            ("other://x", false),
+            ("not a url", false),
+        ] {
+            let o = Options {
+                dev: Some(dir.clone()),
+                ..with_url(url)
+            };
+            let launch = o.resolve(Path::new("/x"));
+            match (launch, ok) {
+                (Ok(l), true) => {
+                    assert_eq!(l.open_url.as_deref(), Some(url));
+                    assert!(l.deep_links.is_some());
+                }
+                (Err(LaunchError::BadArgument(a)), false) => assert_eq!(a, url),
+                (other, _) => panic!("{url}: {other:?}"),
+            }
+        }
+        // No URL: the feature is on, nothing to open.
+        let o = Options {
+            dev: Some(dir.clone()),
+            ..Options::default()
+        };
+        let l = o.resolve(Path::new("/x")).unwrap();
+        assert!(l.deep_links.is_some() && l.open_url.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn without_deep_links_the_launch_has_none() {
+        let dir = app_dir(MANIFEST);
+        let o = Options {
+            dev: Some(dir.clone()),
+            ..Options::default()
+        };
+        let l = o.resolve(Path::new("/x")).unwrap();
+        assert!(l.deep_links.is_none() && l.open_url.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn app_dir(manifest: &str) -> PathBuf {

@@ -145,6 +145,30 @@ const stop = GrafidaShell.onDrop(({files, x, y}) => {
 
 Internally this is a `shell:drop` event on `window` whose `detail` is `{files, x, y}`. It never fires outside the shell.
 
+### Deep links
+
+If the [manifest](manifest.md#deeplinks) has `deepLinks`, the operating system can open the app with a URL, or hand one
+to the running app (which the shell brings to the front). Subscribe to receive them:
+
+```js
+const stop = await GrafidaShell.onOpenUrl((url) => {
+    // url is e.g. "myapp://ticket/42?import=draft", exactly as the system passed it
+    router.go(parseMyAppUrl(url));
+});
+// later: stop();
+```
+
+* Every URL is delivered **once**. URLs that arrived before you subscribed (the app was started by a link, and the page
+  was not ready) are delivered first, so subscribe once your handler can act. With no subscriber the shell keeps the
+  newest 16.
+* The promise rejects with `ShellUnavailableError` outside the shell, and with a `ShellError` whose code is `not_found`
+  when the manifest has no `deepLinks`.
+* **The URL is untrusted input**: any web page can make the system open `myapp://…`. Treat it like a query string; do
+  not put a file path or a command in it, and never do something destructive because a URL asked for it.
+* Internally the shell queues the URL and dispatches a `shell:open-url` event on `window` (`detail: {url}`), and
+  `onOpenUrl` collects the queue with `POST _native/open-urls`. Under Wayland (GNOME in particular) the compositor may
+  only flash the window instead of focusing it.
+
 ### Clipboard
 
 ```js
@@ -259,6 +283,7 @@ never cached, and does not reach your worker:
 | POST | `window/theme` | `{theme}` | `{"ok":true}` |
 | POST | `window/title` | `{title}` | `{"ok":true}` |
 | POST | `quit` | | `{"ok":true}` |
+| POST | `open-urls` | | `{urls:[…]}`: the deep links not collected yet, oldest first, and the queue is emptied. Only when the manifest has `deepLinks`; otherwise `404 not_found`. |
 
 Errors are `{"error": "<code>"}` with the HTTP status noted above. An unknown endpoint is `404 not_found`; the wrong
 method is `405 method_not_allowed`. The path `/_native/` is reserved: do not use it for routes of your own.

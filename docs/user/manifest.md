@@ -49,6 +49,7 @@ Every setting at its default is omitted here except where shown for illustration
     "dev": {"worker": ["php", "bin/worker.php"]},
     "webview": {"contextMenu": true, "devtools": "env:MYAPP_DEBUG", "spellCheck": true},
     "menu": {"preset": "standard", "reservedChords": ["CmdOrCtrl+Shift+V"]},
+    "deepLinks": {"schemes": ["myapp"]},
     "logDir": "auto"
 }
 ```
@@ -68,6 +69,7 @@ Every setting at its default is omitted here except where shown for illustration
 | `dev` | object | no | | See [`dev`](#dev). |
 | `webview` | object | no | | See [`webview`](#webview). |
 | `menu` | object | no | | See [`menu`](#menu). |
+| `deepLinks` | object | no | | Opt in to deep links and a single running instance. See [`deepLinks`](#deeplinks). Absent: neither exists. |
 | `logDir` | string | no | `"auto"` | Where the log goes: `"auto"` for the platform's log directory, or a path. A relative path is resolved against the [worker's working directory](#where-the-shell-looks-for-it): the app directory with `--dev`, the manifest's directory once packaged. Use one for development only: a packaged app is often installed where the user cannot write (`/opt/<name>` from a `.deb` or `.rpm`), and then there is no log file at all. See [Troubleshooting](troubleshooting.md#logs). |
 
 ## `window`
@@ -121,6 +123,26 @@ Only used with `--dev`.
 > [!NOTE]
 > **Custom application menus are not supported.** The only choice is between the standard menus and none. To give your
 > users a menu, build it in the page.
+
+## `deepLinks`
+
+Lets the operating system open your app with a URL (`myapp://ticket/42`) and hands the URL to your page. It also makes
+the app **single-instance**: launching it again focuses the window that is already open, and passes it the URL.
+**Linux and macOS only**; on Windows the member is accepted and does nothing.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `schemes` | array of strings (1–8) | The URL schemes your app answers to. Each is lower case, starts with a letter, then letters, digits, `+`, `.` or `-`, 2 to 32 characters, with no duplicates. `about`, `blob`, `data`, `file`, `ftp`, `http`, `https`, `javascript`, `mailto`, `resource`, `view-source`, `ws` and `wss` are not allowed, and neither is the manifest's own `scheme`. |
+
+The packager registers the schemes with the system (`CFBundleURLTypes` on macOS, a `MimeType=x-scheme-handler/…` desktop
+entry on Linux; see [Packaging](packaging.md)). The shell accepts one positional argument, a URL of one of these
+schemes (`myapp --dev . myapp://ticket/42`, or the `%u` of a desktop entry); anything else exits with status 78.
+Your page collects the URLs with [`GrafidaShell.onOpenUrl()`](javascript.md#deep-links).
+
+> [!WARNING]
+> **A deep link is untrusted input.** Any web page can make the system open `myapp://…`. The shell checks the scheme and
+> the length (2048 bytes) and passes the URL on unchanged; deciding what it means is up to your app, which should treat it
+> as it would a query string. See the [security model](security-model.md#deep-links-and-the-single-instance).
 
 ## Rules of thumb
 

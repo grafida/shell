@@ -460,6 +460,11 @@ These members are shared by every Linux package:
 * `desktop` is a freedesktop `.desktop` file you provide. The packager forces its `Exec`, `Icon` and `StartupWMClass`
   to agree with the package. The desktop entry is named `<id>.desktop` after your manifest's `id`, and so are the icons,
   because the shell's window reports the `id` as its Wayland `app_id`.
+* With [`deepLinks`](manifest.md#deeplinks) in the manifest, the packager also forces `Exec=<name> %u` (the launcher is
+  handed the URL) and adds `MimeType=x-scheme-handler/<scheme>;` for each scheme to the app's own `MimeType`. The
+  tarball's `install.sh` keeps the `%u`, and asks `xdg-mime` (when present) to make the app the default handler.
+  The `.deb`, `.rpm` and PKGBUILD install the entry system-wide, where the desktop database registers the schemes.
+  Without `deepLinks` nothing changes (shell-packager 0.7.0 and later).
 * `icons` maps pixel sizes to PNG files. `files` adds extra files beside the shell.
 * `replaces` lists the desktop ids of an earlier build of your app installed under another id (`["myapp"]` for an app
   whose old packaging used `myapp.desktop`); see each package below for what is cleaned up.
@@ -670,6 +675,11 @@ Code sits in `MacOS` and data in `Resources`, as `codesign` requires.
 * **`Info.plist` is generated** from the manifest and `--app-version` (one to three integers). Add your own keys with
   `infoPlist`. Keys the packager computes cannot be overridden, except `CFBundleName` (the app-menu title): it is the
   whole manifest title unless `infoPlist` sets a shorter one (shell-packager 0.6.1 and later).
+* **Deep links**: with [`deepLinks`](manifest.md#deeplinks) in the manifest, the `Info.plist` gets `CFBundleURLTypes`
+  (`CFBundleURLName` = the id, `CFBundleURLSchemes` = the schemes), so `open myapp://…` starts the app or hands the URL
+  to the running one. Setting `CFBundleURLTypes` in `infoPlist` too is an error. macOS registers the schemes when the
+  app is first launched or moved to `/Applications`. Without `deepLinks` nothing changes (shell-packager 0.7.0 and
+  later).
 * **Signing comes from the environment, never the configuration**: `MACOS_SIGN_IDENTITY` (a "Developer ID Application:
   …" identity name). Without it the build is signed *ad hoc*, which runs on the machine that built it but is blocked by
   Gatekeeper elsewhere. To sign nothing at all, see [Unsigned builds](#unsigned-builds). Everything is signed inside out (stub, shell, bundle) with the **hardened runtime**, so an

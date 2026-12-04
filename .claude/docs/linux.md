@@ -36,6 +36,12 @@ Moved from the root `AGENTS.md`; same rules, loaded on demand.
   so with `webview.frameGuard` on the webview's `UserContentManager` carries
   `navigation::frame_buster` (all frames, document start): WebKit ignores `frame-ancestors` on a
   scheme response on macOS, and WebKitGTK shares that code path (security.md L1).
+- **Deep links (`src/deeplink.rs`, manifest `deepLinks`)**: `xdg-open myapp://…` runs the desktop entry's
+  `Exec=<launcher> %u`, so the URL is the shell's one positional argument (`cli.rs`); the single-instance
+  socket (`$XDG_RUNTIME_DIR/<id>/instance.sock`, else `<data dir>/run/`) forwards it to the running shell,
+  whose `UserEvent::Open` calls `present()`. Under Wayland (GNOME) focus-stealing prevention may only flash
+  the window: documented, not fought. Not yet run on a Linux machine (the first implementation was written
+  and tested on macOS): `scripts/dev/deeplinks.sh` is the check to run there.
 - **On KDE Plasma the title bar is KWin's, so the window theme is told to KWin too**
   (`src/linux/decoration.rs`). tao's `set_theme` only sets GTK's `gtk-application-prefer-dark-theme`,
   which reaches a title bar GTK draws (GNOME's) and not one KWin draws: on Plasma it stayed light in a

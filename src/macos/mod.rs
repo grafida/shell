@@ -64,6 +64,9 @@ pub enum UserEvent {
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
     About,
+    /// A second launch, a deep link or a Dock click: bring the window forward, and give the page
+    /// the URL, if any.
+    Open(Option<String>),
     /// A parked menu shortcut got no verdict from the page in time (see `keys`).
     KeyTimeout(u64),
     Quit,
@@ -109,6 +112,16 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // The single instance answers from the start, so a second launch is never kept waiting for
+    // the window.
+    let deep_links = launch.deep_links.clone();
+    if let Some(links) = &deep_links {
+        let open_proxy = Mutex::new(proxy.clone());
+        links.serve(move |url| {
+            let _ = open_proxy.lock().unwrap().send_event(UserEvent::Open(url));
+        });
+    }
 
     let mut builder = WindowBuilder::new()
         .with_title(&manifest.title)
@@ -179,6 +192,10 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         supervisor.clone(),
     )
     .with_frame_guard(manifest.webview.frame_guard);
+    let bridge = match &deep_links {
+        Some(links) => bridge.with_open_urls(links.queue.clone()),
+        None => bridge,
+    };
     let scheme = Scheme::new(bridge, proxy.clone(), log.clone());
 
     // ── The configuration: everything that must precede the webview ─────────────────────────
@@ -346,6 +363,9 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             if let Some(channel) = &_automation {
                 channel.close();
             }
+            if let Some(links) = &deep_links {
+                links.close();
+            }
             window.set_visible(false);
             supervisor.shutdown();
             exit.set(code);
@@ -416,12 +436,59 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             Event::UserEvent(UserEvent::Automation(command)) => {
                 automation(&webview, &picks, &scheme, &log, command);
             }
+            // LaunchServices hands a URL of a registered scheme to the one running instance (or
+            // starts it with it, and the event comes before the worker is ready: the queue holds
+            // it until the page asks), and a Dock click on a running app reopens it.
+            Event::Opened { urls } => {
+                if let Some(links) = &deep_links {
+                    for url in urls {
+                        match links.accept(url.as_str()) {
+                            Some(url) => bring_forward(&window, &webview, Some(url), links, &log),
+                            None => log.line("shell", "a URL of another scheme was ignored"),
+                        }
+                    }
+                }
+            }
+            Event::Reopen { .. } => {
+                if let Some(links) = &deep_links {
+                    bring_forward(&window, &webview, None, links, &log);
+                }
+            }
+            Event::UserEvent(UserEvent::Open(url)) => {
+                if let Some(links) = &deep_links {
+                    bring_forward(&window, &webview, url, links, &log);
+                }
+            }
             Event::UserEvent(UserEvent::KeyTimeout(seq)) => key_state.timeout(mtm, seq),
             Event::UserEvent(UserEvent::Quit) => stop(control_flow, exit.get()),
             _ => {}
         }
         let _keep = (&handler, &delegate, &config, &menu_target, &key_reporter);
     });
+}
+
+/// Shows and focuses the window, and queues `url` for the page and tells it.
+fn bring_forward(
+    window: &tao::window::Window,
+    webview: &WKWebView,
+    url: Option<String>,
+    links: &crate::deeplink::DeepLinks,
+    log: &Log,
+) {
+    window.set_minimized(false);
+    window.set_visible(true);
+    window.set_focus();
+    // `set_focus` orders the window front; the app itself must be active too.
+    #[allow(deprecated)]
+    objc2_app_kit::NSApplication::sharedApplication(
+        MainThreadMarker::new().expect("the event loop runs on the main thread"),
+    )
+    .activateIgnoringOtherApps(true);
+    if let Some(url) = url {
+        log.line("shell", "deep link received");
+        links.queue.push(url.clone());
+        evaluate(webview, &crate::deeplink::dispatch_script(&url));
+    }
 }
 
 /// The page's window decoration theme, as tao's.

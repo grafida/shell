@@ -39,6 +39,10 @@ fn main() -> ExitCode {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("grafida-shell"));
     let launch = match options.resolve(&exe) {
         Ok(launch) => launch,
+        Err(cli::LaunchError::BadArgument(arg)) => {
+            eprintln!("unknown argument: {arg}\n\n{}", cli::USAGE);
+            return ExitCode::from(EXIT_CONFIG);
+        }
         Err(e) => {
             platform::alert(
                 &e.title().map_or_else(|| shell_name(&exe), str::to_owned),
@@ -59,7 +63,34 @@ fn main() -> ExitCode {
     }
 
     // SAFETY: no thread has been started yet (the log, the supervisor and GTK all come later).
-    let notes = unsafe { platform::prepare(&launch.manifest) };
+    #[allow(unused_mut)] // only the Unix single instance adds notes
+    let mut notes = unsafe { platform::prepare(&launch.manifest) };
+
+    // Deep links make the app single-instance: a second launch hands its URL to the first and
+    // exits. Before anything else starts, so a relaunch costs no worker and no window.
+    #[cfg(unix)]
+    if let Some(links) = &launch.deep_links {
+        use grafida_shell::deeplink::{Acquired, socket_path};
+        let manifest = &launch.manifest;
+        match socket_path(&manifest.id, manifest.data_dir(), |k| std::env::var_os(k)) {
+            None => notes.push("single instance off: no home directory for its socket".into()),
+            Some(path) => match links.acquire(&path, launch.open_url.as_deref()) {
+                Acquired::Forwarded => return ExitCode::SUCCESS,
+                Acquired::Failed(why) => {
+                    eprintln!("{}: another instance is running: {why}", manifest.title);
+                    return ExitCode::FAILURE;
+                }
+                Acquired::Primary => notes.push(format!("single instance: {}", path.display())),
+                Acquired::Unavailable(why) => {
+                    notes.push(format!("single instance off: {why}"));
+                }
+            },
+        }
+    }
+    // A URL from the command line is the first thing the page is told, once it asks.
+    if let (Some(links), Some(url)) = (&launch.deep_links, &launch.open_url) {
+        links.queue.push(url.clone());
+    }
 
     let log_dir = match launch.manifest.log_dir.as_str() {
         "auto" => log::auto_dir(launch.manifest.data_dir()),

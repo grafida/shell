@@ -13,6 +13,10 @@ Moved from the root `AGENTS.md`; same rules, loaded on demand.
   is opaque, and it needs no network; run it in the echo app and in `tests/apps/unguarded`, the
   same worker with `frameGuard: false`, which is the control that the foreign frame really reaches
   the app's page).
+- **`scripts/dev/deeplinks.sh` checks deep links and the single instance on Linux and macOS** against
+  `tests/apps/deeplinks`, with the real `shell.js` (`../shell-php/resources/shell.js`): a cold-start URL, a second launch
+  that forwards and exits 0, refusals (78), a stale socket, the socket's modes and its removal on a clean exit. It
+  needs `cargo build --features automation` and takes HOME and the runtime directory from a scratch folder.
 - **`scripts/dev/parity-macos.sh` is its macOS counterpart** (grafida/grafida#88), with the same
   checks plus the Blob guard and the shell-SIGKILL lifetime checks. It isolates with `HOME` +
   `CFFIXED_USER_HOME` (Grafida's data, its log and WebKit's website data follow both) and sets

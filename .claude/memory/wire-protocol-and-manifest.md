@@ -16,6 +16,9 @@ Read before changing `protocol/v1.md`, the fixtures, `src/protocol.rs`, or `sche
 - **Every integer on the wire is within 0 … 2^53 − 1**, not merely ids: PHP has no `u64`, so an
   integer Rust would accept and PHP would turn into a float is a split-brain fixture waiting to
   happen.
+- **`deepLinks` is opt-in**: absent, the shell opens no socket and `POST /_native/open-urls` is `404`, the CLI
+  takes no positional argument. A scheme must also differ from the manifest's own `scheme`, which the schema cannot
+  say: `Manifest::parse` checks it. `open-urls` is a POST because it empties the queue.
 - **The manifest's contract is `schema/shell.schema.json`**, compiled into the binary. `Manifest::parse()`
   validates against it *before* serde sees the JSON, so errors name the member in the schema's terms.
   The schema's `default` annotations must equal the serde defaults in `src/manifest.rs`;

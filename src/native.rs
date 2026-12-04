@@ -23,6 +23,8 @@ pub fn handle(bridge: &Bridge, endpoint: &str, request: Request, respond: Respon
 
     let expected = match endpoint {
         "info" => "GET",
+        // POST: it empties the queue, and a GET must change nothing (security-model.md).
+        "open-urls" if bridge.open_urls.is_some() => "POST",
         "dialog/open-file"
         | "dialog/select-folder"
         | "dialog/save-file"
@@ -70,6 +72,13 @@ pub fn handle(bridge: &Bridge, endpoint: &str, request: Request, respond: Respon
                 "webview": host.webview_version(),
             }),
         )),
+        "open-urls" => {
+            let urls = bridge.open_urls.as_ref().map(|q| q.drain());
+            respond(Response::json(
+                200,
+                &json!({"urls": urls.unwrap_or_default()}),
+            ));
+        }
         "dialog/open-file" => {
             let Some(filters) = filters(&body) else {
                 return respond(Response::error(400, "bad_request"));

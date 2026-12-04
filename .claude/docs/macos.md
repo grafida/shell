@@ -31,6 +31,16 @@ Moved from the root `AGENTS.md`; same rules, loaded on demand.
   subresources report its `http://host`. The gesture comes from WebKit's private
   `_isUserInitiated` behind `respondsToSelector:` (absent = no gesture, the side that never opens a
   browser), because `navigationType` is `LinkActivated` for a script's `el.click()` too.
+- **Deep links (`src/deeplink.rs`, manifest `deepLinks`) reach the macOS shell two ways.** LaunchServices
+  (`open myapp://…`, a browser, the packager's `CFBundleURLTypes`) hands the running instance, or the one it
+  starts, tao's `Event::Opened{urls}` (cold start: before the worker is ready, so the URL waits in the queue
+  until the page drains it); a Dock click is `Event::Reopen`. Both bring the window forward
+  (`bring_forward`: `set_focus` plus `activateIgnoringOtherApps`). Running the binary by hand uses the
+  single-instance socket (`~/Library/Application Support/<dataDir>/run/instance.sock`, short enough for a
+  104-byte `sun_path` unless the home directory is long: then the socket is off and the log says so).
+  A URL of an unlisted scheme in `Opened` is ignored with a log line. Check with `scripts/dev/deeplinks.sh`;
+  LaunchServices itself needs a registered bundle (`lsregister -f -R -trusted App.app`, from a normal folder: it
+  would not register one under `/private/tmp`).
 - **WKWebView hands a scheme handler no body for a `Blob`/`File` or a `FormData` with a file part**
   (ADR 0001). A document-start script (`webview::blob_guard`, macOS only, all frames, page world)
   makes `fetch()` reject and `XMLHttpRequest.send()`/`sendBeacon()` throw a `TypeError` for such a

@@ -42,6 +42,15 @@ pub struct Manifest {
     pub menu: Menu,
     #[serde(default = "default_log_dir")]
     pub log_dir: String,
+    /// Opt-in deep links and single instance. `None`: the feature is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deep_links: Option<DeepLinks>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeepLinks {
+    pub schemes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +279,19 @@ impl Manifest {
         }
 
         // Anything the schema accepts must parse; if it does not, the two have drifted.
-        serde_json::from_value(instance).map_err(|e| ManifestError::Invalid(vec![e.to_string()]))
+        let manifest: Manifest = serde_json::from_value(instance)
+            .map_err(|e| ManifestError::Invalid(vec![e.to_string()]))?;
+
+        // What a schema cannot say: one member against another.
+        if let Some(deep) = &manifest.deep_links
+            && deep.schemes.contains(&manifest.scheme)
+        {
+            return Err(ManifestError::Invalid(vec![format!(
+                "/deepLinks/schemes: `{}` is the manifest's own `scheme`; deep links need another one",
+                manifest.scheme
+            )]));
+        }
+        Ok(manifest)
     }
 }
 
@@ -481,6 +502,45 @@ mod tests {
             let mut v = minimal();
             v["scheme"] = json!(scheme);
             assert!(Manifest::parse(&v.to_string()).is_err(), "{scheme}");
+        }
+    }
+
+    #[test]
+    fn deep_links_are_off_unless_the_manifest_opts_in() {
+        assert_eq!(
+            Manifest::parse(&minimal().to_string()).unwrap().deep_links,
+            None
+        );
+        let mut v = minimal();
+        v["deepLinks"] = json!({"schemes": ["myapp", "my-app.x+y"]});
+        let m = Manifest::parse(&v.to_string()).unwrap();
+        assert_eq!(
+            m.deep_links.unwrap().schemes,
+            vec!["myapp".to_string(), "my-app.x+y".to_string()]
+        );
+    }
+
+    #[test]
+    fn deep_link_schemes_are_lowercase_and_never_web_or_the_apps_own() {
+        for bad in [
+            json!({"schemes": []}),
+            json!({"schemes": ["MyApp"]}),
+            json!({"schemes": ["a"]}),
+            json!({"schemes": ["1app"]}),
+            json!({"schemes": ["http"]}),
+            json!({"schemes": ["https"]}),
+            json!({"schemes": ["file"]}),
+            json!({"schemes": ["about"]}),
+            json!({"schemes": ["data"]}),
+            json!({"schemes": ["javascript"]}),
+            json!({"schemes": ["shell"]}),
+            json!({"schemes": ["myapp", "myapp"]}),
+            json!({"schemes": ["myapp"], "extra": 1}),
+            json!({}),
+        ] {
+            let mut v = minimal();
+            v["deepLinks"] = bad.clone();
+            assert!(Manifest::parse(&v.to_string()).is_err(), "{bad}");
         }
     }
 

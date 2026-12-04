@@ -1,0 +1,10 @@
+{
+    "id": "test.shell.deeplinks",
+    "title": "Shell deep links test",
+    "scheme": "shell",
+    "window": {"width": 700, "height": 500},
+    "worker": {"binary": "unused"},
+    "dev": {"worker": ["python3", "-I", "../../workers/fake_worker.py", "echo"]},
+    "deepLinks": {"schemes": ["testscheme"]},
+    "logDir": "logs"
+}

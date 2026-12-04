@@ -9,6 +9,7 @@ compile_error!("the automation channel must never be compiled into a release bui
 pub mod automation;
 pub mod bridge;
 pub mod cli;
+pub mod deeplink;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod dialog;
 pub mod http;

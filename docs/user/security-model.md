@@ -36,6 +36,25 @@ mainly foreign content embedded in the page.
   a website is stopped after the request has gone out. See [Links and navigation](javascript.md#links-and-navigation).
   If you need to limit what your page may contact, send a `Content-Security-Policy` from your worker.
 
+## Deep links and the single instance
+
+Only an app whose manifest has [`deepLinks`](manifest.md#deeplinks) has either.
+
+* **A deep link is untrusted input.** Any web page, mail or document can make the operating system launch
+  `myapp://…`, so the URL comes from whoever wrote that page, not from the user. The shell checks that it is one of the
+  manifest's schemes, at most 2048 bytes, with no control character or whitespace, and passes it on unchanged. It never
+  acts on it. Make your app decide: accept an identifier (`myapp://ticket/42`) and fetch what it names yourself; never
+  put a file path, a command or a token in a URL, and never do something destructive or irreversible only because a URL
+  asked for it.
+* **The single instance is a socket only its user can reach.** On Linux it is `$XDG_RUNTIME_DIR/<id>/instance.sock`
+  (with no runtime directory, `$XDG_DATA_HOME/<dataDir>/run/`), on macOS `~/Library/Application Support/<dataDir>/run/instance.sock`.
+  The directory is created `0700` and checked on every start: it must be a real directory (never a symlink) owned by
+  the user, and a looser mode is tightened. The socket is `0600`. A second launch sends one line of at most 2048
+  bytes; a slower or longer sender is dropped after a second. A stale socket (the first instance was killed) is
+  removed only if nothing answers on it and it really is a socket. Other users of the computer cannot connect.
+* Software running as the same user can connect and hand the app a URL. That is the same as running the
+  `myapp://…` link itself, and is why the URL is untrusted.
+
 ## The shell's releases
 
 * **Ship only the release assets** (`grafida-shell-*` and, on Linux, `grafida-launcher-*` from the release page). The

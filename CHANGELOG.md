@@ -1,5 +1,7 @@
 shell 0.4.3
 ================================================================================
++ Manifest `deepLinks`: the app opens from `myapp://…` links, and a second launch focuses the running app instead
++ `POST /_native/open-urls` hands the page the links it has not collected yet (`GrafidaShell.onOpenUrl()` in shell-php)
 ~ Release assets are built and published by the maintainer, no longer by GitHub Actions
 ~ README: development environment, test machines and the order tests run in
 # [LOW] Linux launcher could miss a missing library on a system set to a non-English language

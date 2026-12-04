@@ -111,6 +111,8 @@ pub struct Bridge {
     pub(crate) tokens: Arc<Mutex<TokenStore>>,
     pub(crate) dialog_open: Arc<Mutex<bool>>,
     frame_guard: bool,
+    /// The deep links the page has not collected; `None` when the manifest has no `deepLinks`.
+    pub(crate) open_urls: Option<Arc<crate::deeplink::OpenUrls>>,
 }
 
 impl Bridge {
@@ -130,7 +132,14 @@ impl Bridge {
             tokens: Arc::new(Mutex::new(TokenStore::new())),
             dialog_open: Arc::new(Mutex::new(false)),
             frame_guard: true,
+            open_urls: None,
         }
+    }
+
+    /// Turns on `POST /_native/open-urls`, which drains `queue` (the manifest's `deepLinks`).
+    pub fn with_open_urls(mut self, queue: Arc<crate::deeplink::OpenUrls>) -> Bridge {
+        self.open_urls = Some(queue);
+        self
     }
 
     /// The manifest's `webview.frameGuard` (on unless the app turns it off): whether only the app
@@ -912,5 +921,33 @@ pub(crate) mod tests {
         assert_eq!(call(&b, "GET", "/_native/nope", &[], "").status, 404);
         assert_eq!(call(&b, "GET", "/_native/info", &[], "").status, 200);
         assert!(echo.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_urls_exists_only_for_an_app_with_deep_links() {
+        let (b, _, echo) = bridge();
+        assert_eq!(call(&b, "POST", "/_native/open-urls", &[], "").status, 404);
+        assert!(echo.seen.lock().unwrap().is_empty());
+
+        let queue = Arc::new(crate::deeplink::OpenUrls::default());
+        let b = bridge().0.with_open_urls(queue.clone());
+        let empty = call(&b, "POST", "/_native/open-urls", &[], "");
+        assert_eq!(empty.status, 200);
+        assert_eq!(json(&empty), serde_json::json!({"urls": []}));
+
+        queue.push("myapp://a".into());
+        queue.push("myapp://b".into());
+        let r = call(&b, "POST", "/_native/open-urls", &[], "");
+        assert_eq!(
+            json(&r),
+            serde_json::json!({"urls": ["myapp://a", "myapp://b"]})
+        );
+        let again = call(&b, "POST", "/_native/open-urls", &[], "");
+        assert_eq!(
+            json(&again),
+            serde_json::json!({"urls": []}),
+            "delivered once"
+        );
+        assert_eq!(call(&b, "GET", "/_native/open-urls", &[], "").status, 405);
     }
 }
