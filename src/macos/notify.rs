@@ -14,7 +14,11 @@
 //! centre's thread-safe methods, and take each `FnOnce` out of a `Mutex<Option<_>>` so that the
 //! block (a `Fn`) can run it once.
 
-use std::{panic::AssertUnwindSafe, ptr::NonNull, sync::Mutex};
+use std::{
+    panic::AssertUnwindSafe,
+    ptr::NonNull,
+    sync::{Arc, Mutex},
+};
 
 use block2::RcBlock;
 use objc2::{
@@ -32,6 +36,7 @@ use objc2_user_notifications::{
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 
+use crate::log::Log;
 use crate::notify::{
     Backend, Notification, NotifyDone, NotifyError, Permission, Status, StatusDone,
 };
@@ -108,6 +113,7 @@ impl NotificationDelegate {
 pub struct Center {
     _center: Retained<UNUserNotificationCenter>,
     _delegate: Retained<NotificationDelegate>,
+    log: Arc<Log>,
 }
 
 impl Center {
@@ -115,6 +121,7 @@ impl Center {
     /// `notify::Unsupported("unbundled")`).
     pub fn new(
         _mtm: MainThreadMarker,
+        log: Arc<Log>,
         clicked: impl Fn(Option<String>) + Send + Sync + 'static,
     ) -> Option<Center> {
         if !bundled() {
@@ -129,6 +136,7 @@ impl Center {
         Some(Center {
             _center: center,
             _delegate: delegate,
+            log,
         })
     }
 }
@@ -165,9 +173,19 @@ fn read(then: impl FnOnce(Permission) + Send + 'static) {
 
 /// Shows the system prompt, then reads the permission again. An error from the request is not an
 /// error here: the settings say what is now the case.
-fn authorise(then: impl FnOnce(Permission) + Send + 'static) {
+fn authorise(log: Arc<Log>, then: impl FnOnce(Permission) + Send + 'static) {
     let then = Mutex::new(Some(then));
-    let block = RcBlock::new(move |_granted: Bool, _error: *mut NSError| {
+    let block = RcBlock::new(move |_granted: Bool, error: *mut NSError| {
+        // SAFETY: nil, or a live NSError for the duration of the block.
+        if let Some(error) = unsafe { error.as_ref() } {
+            log.line(
+                "shell",
+                &format!(
+                    "notifications: the authorisation request failed: {}",
+                    error.localizedDescription()
+                ),
+            );
+        }
         if let Some(then) = then.lock().unwrap().take() {
             read(then);
         }
@@ -223,16 +241,18 @@ impl Backend for Center {
     }
 
     fn request_permission(&self, done: StatusDone) {
+        let log = self.log.clone();
         read(move |p| match p {
-            Permission::Prompt => authorise(move |p| done(Status::of(p, true))),
+            Permission::Prompt => authorise(log, move |p| done(Status::of(p, true))),
             p => done(Status::of(p, true)),
         });
     }
 
     fn show(&self, notification: Notification, done: NotifyDone) {
+        let log = self.log.clone();
         read(move |p| match p {
             Permission::Granted => add(notification, done),
-            Permission::Prompt => authorise(move |p| {
+            Permission::Prompt => authorise(log, move |p| {
                 if p == Permission::Granted {
                     add(notification, done);
                 } else {
@@ -241,5 +261,24 @@ impl Backend for Center {
             }),
             _ => done(Err(NotifyError::Denied)),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::sel;
+
+    /// The class is wired to UserNotifications by selector name, so a typo would only show as a
+    /// notification that never presents or clicks. This needs neither a bundle nor the centre.
+    #[test]
+    fn the_delegate_answers_both_selectors() {
+        let delegate = NotificationDelegate::new(Box::new(|_| {}));
+        assert!(delegate.respondsToSelector(
+            sel!(userNotificationCenter:willPresentNotification:withCompletionHandler:)
+        ));
+        assert!(delegate.respondsToSelector(
+            sel!(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)
+        ));
     }
 }

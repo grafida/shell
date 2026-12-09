@@ -28,6 +28,8 @@ use crate::{
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+const BUS: &str = "org.freedesktop.DBus";
+const BUS_PATH: &str = "/org/freedesktop/DBus";
 
 /// The server's notification ids we created and may hear a click for.
 const REMEMBERED: usize = 256;
@@ -111,8 +113,31 @@ impl Inner {
                 }
             },
         );
+        // A new owner of the name (the daemon restarted, or another one took over) knows nothing of
+        // our ids, tokens or capabilities.
+        let weak: Weak<Inner> = Rc::downgrade(self);
+        connection.signal_subscribe(
+            Some(BUS),
+            Some(BUS),
+            Some("NameOwnerChanged"),
+            Some(BUS_PATH),
+            Some(SERVICE),
+            gio::DBusSignalFlags::NONE,
+            move |_, _, _, _, _, _| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.forget();
+                }
+            },
+        );
         *self.connection.borrow_mut() = Some(connection.clone());
         Some(connection)
+    }
+
+    /// Drops everything learnt from the previous owner of the service.
+    fn forget(&self) {
+        *self.capabilities.borrow_mut() = None;
+        self.urls.borrow_mut().clear();
+        self.tokens.borrow_mut().clear();
     }
 
     fn signal(&self, name: &str, parameters: &glib::Variant) {
@@ -261,9 +286,71 @@ impl Backend for Bus {
                         }
                         done(Ok(()));
                     }
+                    Err(e) if no_service(&e) => {
+                        // The daemon went away since GetCapabilities was cached.
+                        remember.forget();
+                        done(Err(NotifyError::Unsupported("no_service")));
+                    }
                     Err(e) => done(Err(NotifyError::Failed(e.to_string()))),
                 },
             );
         });
+    }
+}
+
+/// The bus said nobody owns `org.freedesktop.Notifications` (and nothing can activate it). gio 0.18
+/// has no `DBusError` binding, and a remote error keeps its name in the message
+/// (`GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: …`).
+fn no_service(error: &glib::Error) -> bool {
+    let message = error.message();
+    ["ServiceUnknown", "NameHasNoOwner"]
+        .iter()
+        .any(|name| message.contains(&format!("org.freedesktop.DBus.Error.{name}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inner() -> Inner {
+        Inner {
+            app_name: String::new(),
+            desktop_entry: String::new(),
+            icon: String::new(),
+            connection: RefCell::default(),
+            capabilities: RefCell::new(Some(vec!["actions".into()])),
+            urls: RefCell::new(VecDeque::from([(1, Some("x://y".into()))])),
+            tokens: RefCell::new(HashMap::from([(1, "t".to_string())])),
+            clicked: Box::new(|_, _| {}),
+        }
+    }
+
+    #[test]
+    fn a_new_owner_of_the_name_clears_what_the_old_one_told_us() {
+        let inner = inner();
+        inner.forget();
+        assert!(inner.capabilities.borrow().is_none());
+        assert!(inner.urls.borrow().is_empty());
+        assert!(inner.tokens.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_missing_service_is_told_from_other_failures() {
+        for name in ["ServiceUnknown", "NameHasNoOwner"] {
+            let message = format!("GDBus.Error:org.freedesktop.DBus.Error.{name}: gone");
+            assert!(no_service(&glib::Error::new(
+                gio::IOErrorEnum::Failed,
+                &message
+            )));
+        }
+        let other = "GDBus.Error:org.freedesktop.DBus.Error.Failed: no";
+        assert!(!no_service(&glib::Error::new(
+            gio::IOErrorEnum::Failed,
+            other
+        )));
+        assert!(!no_service(&glib::Error::new(
+            gio::IOErrorEnum::TimedOut,
+            "slow"
+        )));
     }
 }

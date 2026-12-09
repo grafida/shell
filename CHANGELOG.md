@@ -5,6 +5,10 @@ shell 0.5.0
 + `GET /_native/notifications` and `POST /_native/notifications/permission`: whether notifications work, and the prompt
 + Manifest `webview.backgroundThrottling`: `false` keeps the page's timers running while the window is hidden
 + Windows: with `deepLinks`, `POST /_native/open-urls` exists and delivers notification clicks
++ Windows: the app's notification identity is registered at start-up, not on the first status request
++ Notification text: bidirectional override and isolate characters are removed, U+2028 and U+2029 are line breaks
++ Linux: a restarted or replaced notification daemon is noticed; a missing one answers `no_service`
++ Windows: `webview.backgroundThrottling: false` also turns off Chromium's intensive wake-up throttling
 
 shell 0.4.3
 ================================================================================

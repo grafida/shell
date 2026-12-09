@@ -1,6 +1,7 @@
 //! Windows notifications: toasts through `Windows.UI.Notifications` (grafida/shell#2).
 //!
-//! The AppUserModelID is the manifest `id`. The shell registers it lazily under
+//! The AppUserModelID is the manifest `id`. The shell registers it when the backend is created at
+//! start-up (never from a GET handler: `GET notifications` changes nothing), under
 //! `HKCU\Software\Classes\AppUserModelId\<id>` (`DisplayName`, `IconUri`), without a Start Menu
 //! shortcut, and never overwrites a value that exists (the installer may have written better
 //! ones). It does **not** call `SetCurrentProcessExplicitAppUserModelID`: that would split a
@@ -14,12 +15,7 @@
 //! Protocol activation is not used: Windows has no deep-link registration and no single instance,
 //! so a click after the app quit may do nothing (docs/user/javascript.md).
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::VecDeque,
-    path::Path,
-    sync::Arc,
-};
+use std::{cell::RefCell, collections::VecDeque, path::Path, sync::Arc};
 
 use windows::{
     Data::Xml::Dom::{IXmlNode, XmlDocument},
@@ -48,11 +44,7 @@ const LIVE: usize = 64;
 
 /// The toast notifier of this app. UI thread only.
 pub struct Toasts {
-    id: String,
     aumid: HSTRING,
-    title: String,
-    log: Arc<Log>,
-    registered: Cell<bool>,
     /// `Activated` runs on a thread-pool thread: this only posts to the event loop.
     clicked: Arc<dyn Fn(Option<String>) + Send + Sync>,
     live: RefCell<VecDeque<ToastNotification>>,
@@ -65,22 +57,16 @@ impl Toasts {
         log: Arc<Log>,
         clicked: impl Fn(Option<String>) + Send + Sync + 'static,
     ) -> Toasts {
+        register(id, title, &log);
         Toasts {
-            id: id.to_string(),
             aumid: HSTRING::from(id),
-            title: title.to_string(),
-            log,
-            registered: Cell::new(false),
             clicked: Arc::new(clicked),
             live: RefCell::default(),
         }
     }
 
-    /// Registers the AppUserModelID once, then makes the notifier.
+    /// Makes the notifier. Pure: the AppUserModelID was registered by [`Toasts::new`].
     fn notifier(&self) -> Result<ToastNotifier, NotifyError> {
-        if !self.registered.replace(true) {
-            register(&self.id, &self.title, &self.log);
-        }
         ToastNotificationManager::CreateToastNotifierWithId(&self.aumid)
             .map_err(|_| NotifyError::Unsupported("unavailable"))
     }

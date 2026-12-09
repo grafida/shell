@@ -201,7 +201,9 @@ if (status.supported) {
 
 * `notificationStatus()` and `requestNotificationPermission()` **never reject**, and `notificationStatus()` never shows a
   prompt. Both resolve to `{supported, permission, reason, clicks}`:
-  * `permission` is `granted`, `denied`, `prompt` (macOS, the user has not been asked yet) or `unsupported`;
+  * `permission` is `granted`, `denied`, `prompt` (macOS, the user has not been asked yet) or `unsupported`. On Linux it
+    is `granted` whenever a notification server answers, and never `denied`: GNOME's per-app switch drops notifications
+    silently, and the shell cannot see it;
     `supported` is `permission !== 'unsupported'`.
   * `clicks` says whether clicking a notification will reach the page: `true` on macOS and Windows, on Linux whether
     the notification server lists the `actions` capability, and `false` when unsupported.
@@ -214,7 +216,9 @@ if (status.supported) {
   yet; elsewhere it answers what `notificationStatus()` would. `notify()` also asks first on macOS if the permission is
   not determined yet, and then waits for the user.
 * `notify({title, body?, url?})` resolves to `{id}` (16 hex characters). The text is **plain text**: control characters
-  become spaces (a body keeps its line breaks, at most two in a row), the title is cut to 200 characters and the body
+  become spaces, and the bidirectional embedding, override and isolate characters (U+202A to U+202E and U+2066 to U+2069)
+  are removed (other format characters, such as the joiners in emoji, stay). A body keeps its line breaks, at most two
+  in a row, and U+2028 and U+2029 count as line breaks; the title is cut to 200 characters and the body
   to 1000, each ending in `…` when cut. An empty title is refused.
 * `url` must be one of your [deep links](#deep-links): a URL of one of the manifest's `deepLinks.schemes`. Without
   `deepLinks`, any `url` is refused.

@@ -476,6 +476,7 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 // The compositor's activation token, so that a Wayland compositor accepts the
                 // focus request (xdg-activation).
                 if let Some(token) = token {
+                    log.line("shell", "notification click: activation token applied");
                     window.gtk_window().set_startup_id(&token);
                 }
                 bring_forward(&window, &webview, url, deep_links.as_ref(), &log);

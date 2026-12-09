@@ -228,7 +228,7 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 return Box::new(recorder.clone()) as Box<dyn crate::notify::Backend>;
             }
             let clicked = clicked.clone();
-            match notify::Center::new(mtm, move |url| clicked(url)) {
+            match notify::Center::new(mtm, log.clone(), move |url| clicked(url)) {
                 Some(center) => {
                     log.line("shell", "notifications: UNUserNotificationCenter");
                     Box::new(center) as Box<dyn crate::notify::Backend>
@@ -571,6 +571,7 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
 fn disable_background_throttling(prefs: &WKPreferences) -> Vec<&'static str> {
     let mut applied = Vec::new();
     if prefs.respondsToSelector(sel!(setInactiveSchedulingPolicy:)) {
+        // SAFETY: the selector was just checked with `respondsToSelector:`; `None` is a valid policy.
         unsafe { prefs.setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::None) };
         applied.push("inactiveSchedulingPolicy");
     }
@@ -585,6 +586,8 @@ fn disable_background_throttling(prefs: &WKPreferences) -> Vec<&'static str> {
         ),
     ] {
         if prefs.respondsToSelector(selector) {
+            // SAFETY: KVC with a boolean NSNumber on a key whose `_set…:` setter the object
+            // answers (checked above); an unknown key could only raise, and it is not unknown.
             unsafe {
                 prefs.setValue_forKey(Some(&NSNumber::new_bool(false)), &NSString::from_str(key));
             }

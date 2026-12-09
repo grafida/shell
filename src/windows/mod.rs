@@ -83,8 +83,9 @@ const RUNTIME_URL: &str = "https://developer.microsoft.com/microsoft-edge/webvie
 /// app's own scheme.
 const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
-/// Added to [`BROWSER_ARGUMENTS`] when the manifest's `webview.backgroundThrottling` is `false`.
-const UNTHROTTLED_ARGUMENTS: &str = " --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+/// [`BROWSER_ARGUMENTS`] plus the switches for the manifest's `webview.backgroundThrottling: false`.
+/// Chromium reads only one `--disable-features`, so `IntensiveWakeUpThrottling` joins that list.
+const UNTHROTTLED_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IntensiveWakeUpThrottling --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
 pub enum UserEvent {
     Scheme(SchemeEvent),
@@ -654,7 +655,7 @@ fn create_environment(
         let arguments = if background_throttling {
             BROWSER_ARGUMENTS.to_string()
         } else {
-            format!("{BROWSER_ARGUMENTS}{UNTHROTTLED_ARGUMENTS}")
+            UNTHROTTLED_ARGUMENTS.to_string()
         };
         options.set_additional_browser_arguments(arguments);
         // Debug builds: SHELL_WINDOWS_LANGUAGE=none passes no language, any other value that one.
@@ -1394,6 +1395,17 @@ impl Host for WindowsHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_unthrottled_arguments_keep_one_disable_features_list() {
+        let base = BROWSER_ARGUMENTS.trim_start_matches("--disable-features=");
+        assert_eq!(
+            UNTHROTTLED_ARGUMENTS.matches("--disable-features=").count(),
+            1
+        );
+        assert!(UNTHROTTLED_ARGUMENTS.starts_with(&format!("--disable-features={base},")));
+        assert!(UNTHROTTLED_ARGUMENTS.contains("IntensiveWakeUpThrottling"));
+    }
 
     #[test]
     fn the_context_menu_keeps_editing_and_spelling_only() {

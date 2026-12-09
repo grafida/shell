@@ -131,7 +131,7 @@ Only used with `--dev`.
 
 Lets the operating system open your app with a URL (`myapp://ticket/42`) and hands the URL to your page. It also makes
 the app **single-instance**: launching it again focuses the window that is already open, and passes it the URL.
-**Linux and macOS only**. On Windows the operating system does not open the app with these URLs yet (no scheme registration, no single instance); only notification clicks deliver them.
+**Linux and macOS only** for the operating-system parts. On Windows the operating system does not open the app with these URLs yet (no scheme registration, no single instance); only a positional `scheme://…` argument on the command line and notification clicks deliver them.
 
 | Member | Type | Meaning |
 |---|---|---|

@@ -63,7 +63,7 @@ are `404`, the shell registers nothing with the system and installs no delegate.
 * **Only the app's own page can call them.** The bridge refuses a foreign `Origin`, a cross-site request and a foreign
   authority before `/_native/*` is reached (the same line that protects every native endpoint), so a foreign frame
   embedded in your page cannot post notifications.
-* **Text is plain.** Control characters are replaced and the length is limited. On Linux, `&`, `<` and `>` are escaped
+* **Text is plain.** Control characters are replaced, the bidirectional embedding, override and isolate characters (U+202A to U+202E, U+2066 to U+2069) are removed so they cannot reorder the text the system draws after them, U+2028 and U+2029 are line breaks, and the length is limited. On Linux, `&`, `<` and `>` are escaped
   when the server renders markup. On Windows the toast is built through XML DOM calls, so the text cannot add elements,
   actions or a protocol launch. On macOS the strings are not interpreted.
 * **A notification's `url` must be one of the manifest's deep-link schemes**, and it is checked again when the click

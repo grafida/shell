@@ -250,11 +250,20 @@ pub fn new_id() -> String {
     crate::tokens::random_hex(8)
 }
 
+/// The bidirectional embedding, override and isolate characters (U+202A to U+202E, U+2066 to
+/// U+2069): one of them left open reorders everything the OS draws after it. Only these are
+/// removed, never all format characters: joiners and variation selectors are part of emoji and of
+/// several scripts.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// One line of plain text: control characters (the line break included) are spaces, runs of
 /// whitespace collapse, the ends are trimmed. `None` when nothing is left.
 fn clean_title(raw: &str) -> Option<String> {
     let spaced: String = raw
         .chars()
+        .filter(|c| !is_bidi_control(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let title = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -264,10 +273,12 @@ fn clean_title(raw: &str) -> Option<String> {
 /// Plain text with line breaks: `\r\n` and `\r` become `\n`, any other control character a space,
 /// the end is trimmed and at most two line breaks in a row are kept.
 fn clean_body(raw: &str) -> String {
-    let unified = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let unified = raw
+        .replace("\r\n", "\n")
+        .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
     let mut out = String::with_capacity(unified.len());
     let mut breaks = 0;
-    for c in unified.chars() {
+    for c in unified.chars().filter(|c| !is_bidi_control(*c)) {
         if c == '\n' {
             breaks += 1;
             if breaks <= 2 {
@@ -421,6 +432,26 @@ mod tests {
         assert_eq!(clean_body("a\tb"), "a b");
         assert_eq!(clean_body("a\n\n\n\nb"), "a\n\nb");
         assert_eq!(clean_body("end \n\n"), "end");
+    }
+
+    #[test]
+    fn bidi_controls_go_and_other_format_characters_stay() {
+        let bidi = "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
+        assert_eq!(clean_title(&format!("a{bidi}b")).as_deref(), Some("ab"));
+        assert_eq!(clean_body(&format!("a{bidi}b")), "ab");
+        // A ZWJ emoji sequence, a variation selector and a left-to-right mark are kept.
+        let keep = "\u{1F468}\u{200D}\u{1F469} \u{2764}\u{FE0F} \u{200E}";
+        assert_eq!(clean_title(keep).as_deref(), Some(keep));
+        assert_eq!(clean_body(keep), keep);
+        // Breaks hidden behind bidi controls still count.
+        assert_eq!(clean_body("a\n\u{202E}\n\u{2066}\n\nb"), "a\n\nb");
+    }
+
+    #[test]
+    fn line_and_paragraph_separators_are_line_breaks() {
+        assert_eq!(clean_body("a\u{2028}b\u{2029}c"), "a\nb\nc");
+        assert_eq!(clean_body("a\u{2028}\u{2029}\n\u{2028}b"), "a\n\nb");
+        assert_eq!(clean_title("a\u{2028}b\u{2029}c").as_deref(), Some("a b c"));
     }
 
     #[test]
