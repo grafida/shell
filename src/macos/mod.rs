@@ -9,6 +9,7 @@
 mod alert;
 mod keys;
 mod menu;
+mod notify;
 mod scheme;
 mod webview;
 
@@ -27,10 +28,13 @@ use objc2::{
 };
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSPasteboard, NSView, NSWorkspace};
 use objc2_foundation::{
-    NSArray, NSBundle, NSNumber, NSObjectNSKeyValueCoding, NSString, NSURL, NSURLRequest,
-    NSUserDefaults,
+    NSArray, NSBundle, NSNumber, NSObjectNSKeyValueCoding, NSObjectProtocol, NSString, NSURL,
+    NSURLRequest, NSUserDefaults,
 };
-use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration};
+use objc2_web_kit::{
+    WKInactiveSchedulingPolicy, WKPreferences, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration,
+};
 use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
@@ -46,7 +50,7 @@ use crate::{
     http::{Request, Response},
     log::Log,
     manifest::{Manifest, MenuPreset, Theme},
-    navigation, notify,
+    navigation,
     supervisor::{self, Notice, Supervisor},
 };
 
@@ -64,7 +68,7 @@ pub enum UserEvent {
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
     /// A notification call for the UI-thread backend (`notify`).
-    Notify(notify::Call),
+    Notify(crate::notify::Call),
     About,
     /// A second launch, a deep link or a Dock click: bring the window forward, and give the page
     /// the URL, if any.
@@ -199,10 +203,32 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         None => bridge,
     };
     // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
-    let notify_backend: Option<Box<dyn notify::Backend>> = manifest
-        .notifications
-        .as_ref()
-        .map(|_| Box::new(notify::Unsupported("unavailable")) as Box<dyn notify::Backend>);
+    // The delegate must be in place before the event loop runs: a click that relaunches the app
+    // is delivered right after launch.
+    let notify_backend: Option<Box<dyn crate::notify::Backend>> =
+        manifest.notifications.as_ref().map(|_| {
+            let clicked = {
+                let post = Mutex::new(proxy.clone());
+                let links = deep_links.clone();
+                move |url: Option<String>| {
+                    let url = crate::notify::click_url(url, links.as_ref());
+                    let _ = post.lock().unwrap().send_event(UserEvent::Open(url));
+                }
+            };
+            match notify::Center::new(mtm, clicked) {
+                Some(center) => {
+                    log.line("shell", "notifications: UNUserNotificationCenter");
+                    Box::new(center) as Box<dyn crate::notify::Backend>
+                }
+                None => {
+                    log.line(
+                        "shell",
+                        "notifications: unsupported (not running from an .app bundle)",
+                    );
+                    Box::new(crate::notify::Unsupported("unbundled"))
+                }
+            }
+        });
     let bridge = match &manifest.notifications {
         Some(n) => {
             let schemes = deep_links
@@ -210,7 +236,7 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 .map(|l| l.schemes.clone())
                 .unwrap_or_default();
             let post = Mutex::new(proxy.clone());
-            bridge.with_notifications(Arc::new(notify::Notifications::new(
+            bridge.with_notifications(Arc::new(crate::notify::Notifications::new(
                 schemes,
                 n.sound,
                 move |call| {
@@ -243,6 +269,21 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         config.setURLSchemeHandler_forURLScheme(
             Some(ProtocolObject::from_ref(&*handler)),
             &scheme_name,
+        );
+    }
+    if !manifest.webview.background_throttling {
+        let prefs = unsafe { config.preferences() };
+        let applied = disable_background_throttling(&prefs);
+        log.line(
+            "shell",
+            &format!(
+                "background throttling off: {}",
+                if applied.is_empty() {
+                    "nothing applied (the selectors are absent)".to_string()
+                } else {
+                    applied.join(", ")
+                }
+            ),
         );
     }
     let devtools = manifest.webview.devtools.enabled(|k| std::env::var(k).ok());
@@ -451,7 +492,7 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             Event::UserEvent(UserEvent::ReadClipboard(done)) => done(read_clipboard()),
             Event::UserEvent(UserEvent::Notify(call)) => {
                 if let Some(backend) = &notify_backend {
-                    notify::dispatch(&**backend, call);
+                    crate::notify::dispatch(&**backend, call);
                 }
             }
             Event::UserEvent(UserEvent::About) => {
@@ -472,7 +513,9 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 if let Some(links) = &deep_links {
                     for url in urls {
                         match links.accept(url.as_str()) {
-                            Some(url) => bring_forward(&window, &webview, Some(url), links, &log),
+                            Some(url) => {
+                                bring_forward(&window, &webview, Some(url), Some(links), &log)
+                            }
                             None => log.line("shell", "a URL of another scheme was ignored"),
                         }
                     }
@@ -480,28 +523,67 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             }
             Event::Reopen { .. } => {
                 if let Some(links) = &deep_links {
-                    bring_forward(&window, &webview, None, links, &log);
+                    bring_forward(&window, &webview, None, Some(links), &log);
                 }
             }
+            // Always brings the window forward (a notification click needs that without
+            // `deepLinks` too); the URL goes to the page only for an app that has deep links.
             Event::UserEvent(UserEvent::Open(url)) => {
-                if let Some(links) = &deep_links {
-                    bring_forward(&window, &webview, url, links, &log);
-                }
+                bring_forward(&window, &webview, url, deep_links.as_ref(), &log);
             }
             Event::UserEvent(UserEvent::KeyTimeout(seq)) => key_state.timeout(mtm, seq),
             Event::UserEvent(UserEvent::Quit) => stop(control_flow, exit.get()),
             _ => {}
         }
-        let _keep = (&handler, &delegate, &config, &menu_target, &key_reporter);
+        let _keep = (
+            &handler,
+            &delegate,
+            &config,
+            &menu_target,
+            &key_reporter,
+            &notify_backend,
+        );
     });
 }
 
-/// Shows and focuses the window, and queues `url` for the page and tells it.
+/// `webview.backgroundThrottling: false`: WebKit fully suspends a hidden page's WebContent process
+/// (the shell links against SDK 15.5), and its timers stop. The public control is
+/// `inactiveSchedulingPolicy` (macOS 14+); the two private preferences are behind
+/// `respondsToSelector:`, and set through KVC, which finds their `_set…:` setters (the way
+/// `developerExtrasEnabled` is set). Returns what was applied.
+fn disable_background_throttling(prefs: &WKPreferences) -> Vec<&'static str> {
+    let mut applied = Vec::new();
+    if prefs.respondsToSelector(sel!(setInactiveSchedulingPolicy:)) {
+        unsafe { prefs.setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::None) };
+        applied.push("inactiveSchedulingPolicy");
+    }
+    for (selector, key) in [
+        (
+            sel!(_setPageVisibilityBasedProcessSuppressionEnabled:),
+            "pageVisibilityBasedProcessSuppressionEnabled",
+        ),
+        (
+            sel!(_setHiddenPageDOMTimerThrottlingEnabled:),
+            "hiddenPageDOMTimerThrottlingEnabled",
+        ),
+    ] {
+        if prefs.respondsToSelector(selector) {
+            unsafe {
+                prefs.setValue_forKey(Some(&NSNumber::new_bool(false)), &NSString::from_str(key));
+            }
+            applied.push(key);
+        }
+    }
+    applied
+}
+
+/// Shows and focuses the window; and, for an app with deep links, queues `url` for the page and
+/// tells it.
 fn bring_forward(
     window: &tao::window::Window,
     webview: &WKWebView,
     url: Option<String>,
-    links: &crate::deeplink::DeepLinks,
+    links: Option<&crate::deeplink::DeepLinks>,
     log: &Log,
 ) {
     window.set_minimized(false);
@@ -513,7 +595,7 @@ fn bring_forward(
         MainThreadMarker::new().expect("the event loop runs on the main thread"),
     )
     .activateIgnoringOtherApps(true);
-    if let Some(url) = url {
+    if let (Some(links), Some(url)) = (links, url) {
         log.line("shell", "deep link received");
         links.queue.push(url.clone());
         evaluate(webview, &crate::deeplink::dispatch_script(&url));
