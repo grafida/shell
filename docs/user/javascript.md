@@ -253,7 +253,9 @@ Per platform:
   reaches `onOpenUrl()` once the page has subscribed.
 * **Linux** talks to `org.freedesktop.Notifications`. Without the server's `actions` capability the notification
   shows, but a click cannot reach the page (`clicks` is `false`). Under Wayland (GNOME in particular) the compositor
-  may only flash the window instead of focusing it. **A click after the app has quit is not supported**: the click goes
+  may only flash the window instead of focusing it. A server that sends no `ActivationToken` with the click (GNOME 42,
+  e.g. Ubuntu 22.04) leaves the window where it is: the URL still reaches the page, and GNOME shows its own "is ready"
+  banner instead of raising the window. **A click after the app has quit is not supported**: the click goes
   to a connection that no longer exists, and depending on the desktop it starts the app at its start page without the
   URL, or does nothing.
 * **Windows** shows a toast under the app's AppUserModelID (the manifest `id`), which the shell registers for the user
