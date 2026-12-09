@@ -1,3 +1,7 @@
+shell 0.5.1
+================================================================================
+# [MEDIUM] Windows: on a fresh install notifications reported `unsupported` and never showed a toast
+
 shell 0.5.0
 ================================================================================
 + Manifest `notifications`: `POST /_native/notify` shows a system notification on macOS, Linux and Windows

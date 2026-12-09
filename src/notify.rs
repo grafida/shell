@@ -304,6 +304,23 @@ fn truncate(text: String, max_chars: usize) -> String {
     cut
 }
 
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`.
+#[cfg(any(windows, test))]
+const HRESULT_NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
+
+/// What a failed `ToastNotifier.Setting()` means. An AppUserModelID that has never shown a toast
+/// has no notification settings yet, and Windows 11 answers `0x80070490` (element not found):
+/// that is a fresh install, not a broken platform, so it counts as enabled. Anything else is
+/// `unavailable`.
+#[cfg(any(windows, test))]
+pub fn setting_error(hresult: i32) -> Result<Permission, NotifyError> {
+    if hresult == HRESULT_NOT_FOUND {
+        Ok(Permission::Granted)
+    } else {
+        Err(NotifyError::Unsupported("unavailable"))
+    }
+}
+
 /// `&`, `<` and `>` as entities, for a notification server that renders markup (in that order, so
 /// the ampersands of the entities are not escaped again).
 #[cfg(any(target_os = "linux", test))]
@@ -402,6 +419,24 @@ impl Backend for std::sync::Arc<Recorder> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn element_not_found_from_setting_is_a_fresh_install_and_counts_as_granted() {
+        assert_eq!(
+            setting_error(0x8007_0490_u32 as i32),
+            Ok(Permission::Granted)
+        );
+    }
+
+    #[test]
+    fn other_setting_errors_stay_unavailable() {
+        for code in [0x8000_4005_u32, 0x8007_0005, 0x8007_0491, 0x8000_ffff] {
+            assert_eq!(
+                setting_error(code as i32),
+                Err(NotifyError::Unsupported("unavailable"))
+            );
+        }
+    }
 
     fn rules(schemes: &[&str]) -> Notifications {
         Notifications::new(

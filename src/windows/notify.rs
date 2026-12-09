@@ -74,13 +74,15 @@ impl Toasts {
     /// Windows has no prompt: the user's (or policy's) switch is all there is.
     fn permission(&self) -> Result<(ToastNotifier, Permission), NotifyError> {
         let notifier = self.notifier()?;
-        let setting = notifier
-            .Setting()
-            .map_err(|_| NotifyError::Unsupported("unavailable"))?;
-        let permission = if setting == NotificationSetting::Enabled {
-            Permission::Granted
-        } else {
-            Permission::Denied
+        let permission = match notifier.Setting() {
+            Ok(setting) => {
+                if setting == NotificationSetting::Enabled {
+                    Permission::Granted
+                } else {
+                    Permission::Denied
+                }
+            }
+            Err(e) => crate::notify::setting_error(e.code().0)?,
         };
         Ok((notifier, permission))
     }

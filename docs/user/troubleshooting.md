@@ -114,7 +114,8 @@ to `"off"` to force that, or set `WEBKIT_DISABLE_DMABUF_RENDERER=1` in the envir
 **Notifications don't appear.**
 Ask `GrafidaShell.notificationStatus()` first: its `reason` says why (see [Notifications](javascript.md#notifications)).
 On macOS, look at System Settings → Notifications → your app, and at Focus; a `--dev` run reports `unbundled`, because
-notifications need the packaged `.app`. On Linux a bare window manager has no notification daemon: install one such as
+notifications need the packaged `.app` (a debug build run with `--automation` swaps the system for a recorder that
+reports `granted`; `SHELL_NOTIFICATIONS=system` keeps the system). On Linux a bare window manager has no notification daemon: install one such as
 dunst or mako. On Windows, look at Settings → System → Notifications (and Focus assist).
 
 **Periodic work in the page stops while the window is hidden.**
