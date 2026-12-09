@@ -465,6 +465,11 @@ These members are shared by every Linux package:
   tarball's `install.sh` keeps the `%u`, and asks `xdg-mime` (when present) to make the app the default handler.
   The `.deb`, `.rpm` and PKGBUILD install the entry system-wide, where the desktop database registers the schemes.
   Without `deepLinks` nothing changes (shell-packager 0.7.0 and later).
+* With [`notifications`](manifest.md#notifications) in the manifest, the packager forces `X-GNOME-UsesNotifications=true`
+  in the desktop entry (shell-packager 0.8.0 and later); without it the entry is unchanged. The shell's
+  `desktop-entry` hint is the manifest `id`, so the entry must stay `<id>.desktop`. An AppImage that the user has not
+  integrated has no installed entry: its notifications show the AppImage's icon, but GNOME cannot list the app under
+  Settings → Notifications.
 * `icons` maps pixel sizes to PNG files. `files` adds extra files beside the shell.
 * `replaces` lists the desktop ids of an earlier build of your app installed under another id (`["myapp"]` for an app
   whose old packaging used `myapp.desktop`); see each package below for what is cleaned up.
@@ -680,6 +685,8 @@ Code sits in `MacOS` and data in `Resources`, as `codesign` requires.
   to the running one. Setting `CFBundleURLTypes` in `infoPlist` too is an error. macOS registers the schemes when the
   app is first launched or moved to `/Applications`. Without `deepLinks` nothing changes (shell-packager 0.7.0 and
   later).
+* **Notifications** need nothing in the bundle: the packaged `.app` is what lets `UNUserNotificationCenter` work (ad-hoc
+  signing is enough locally), and the `Info.plist` has no key for them.
 * **Signing comes from the environment, never the configuration**: `MACOS_SIGN_IDENTITY` (a "Developer ID Application:
   …" identity name). Without it the build is signed *ad hoc*, which runs on the machine that built it but is blocked by
   Gatekeeper elsewhere. To sign nothing at all, see [Unsigned builds](#unsigned-builds). Everything is signed inside out (stub, shell, bundle) with the **hardened runtime**, so an
@@ -737,6 +744,12 @@ MyApp/
   A complete working script, installing per user without elevation and checking for WebView2, is
   [`tests/fixtures/app/installer.nsi`](https://github.com/grafida/shell-packager/blob/main/tests/fixtures/app/installer.nsi).
   Start from it.
+* **Notifications**: with [`notifications`](manifest.md#notifications) the shell registers the manifest `id` as the
+  app's AppUserModelID itself, under `HKCU\Software\Classes\AppUserModelId\<id>`, writing only the values that are
+  absent. The sample installer writes the same key (the display name, and `IconUri` pointing at the installed `.ico`)
+  and deletes it on uninstall, so the notification carries the right name and icon from the first one (shell-packager
+  0.8.0 and later). The shell does not set a process AppUserModelID, so a pinned taskbar icon and the running window
+  stay one button.
 * **Signing comes from the environment** and uses Jsign: Azure Trusted Signing (`WINDOWS_SIGN_ENDPOINT`,
   `WINDOWS_SIGN_PROFILE` as `account/profile`, `WINDOWS_SIGN_TOKEN`), or a keystore for testing
   (`WINDOWS_SIGN_PKCS12`, `WINDOWS_SIGN_PKCS12_PASSWORD`). With neither, everything is left unsigned (see [Unsigned builds](#unsigned-builds)). The packager checks

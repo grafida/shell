@@ -111,6 +111,16 @@ Page storage is keyed to the origin `<scheme>://app` and kept in the webview's d
 That is what `webview.dmabufRenderer` is for. `"auto"` turns the renderer off when NVIDIA's driver is detected; set it
 to `"off"` to force that, or set `WEBKIT_DISABLE_DMABUF_RENDERER=1` in the environment (the user's variable always wins).
 
+**Notifications don't appear.**
+Ask `GrafidaShell.notificationStatus()` first: its `reason` says why (see [Notifications](javascript.md#notifications)).
+On macOS, look at System Settings → Notifications → your app, and at Focus; a `--dev` run reports `unbundled`, because
+notifications need the packaged `.app`. On Linux a bare window manager has no notification daemon: install one such as
+dunst or mako. On Windows, look at Settings → System → Notifications (and Focus assist).
+
+**Periodic work in the page stops while the window is hidden.**
+A hidden page's timers may be suspended or throttled by the webview (macOS fully suspends a hidden page after a while).
+Set `webview.backgroundThrottling` to `false` in the [manifest](manifest.md#webview).
+
 **A shortcut I handle in JavaScript does not reach the page.**
 On macOS the application and Window menus' shortcuts reach the menu before the page (an Edit shortcut reaches the page
 first, and the menu only if the page does not call `preventDefault()`). Add the chord to `menu.reservedChords`, or set

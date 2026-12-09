@@ -55,6 +55,28 @@ Only an app whose manifest has [`deepLinks`](manifest.md#deeplinks) has either.
 * Software running as the same user can connect and hand the app a URL. That is the same as running the
   `myapp://…` link itself, and is why the URL is untrusted.
 
+## Notifications
+
+Only an app whose manifest has [`notifications`](manifest.md#notifications) has the three endpoints; for any other they
+are `404`, the shell registers nothing with the system and installs no delegate.
+
+* **Only the app's own page can call them.** The bridge refuses a foreign `Origin`, a cross-site request and a foreign
+  authority before `/_native/*` is reached (the same line that protects every native endpoint), so a foreign frame
+  embedded in your page cannot post notifications.
+* **Text is plain.** Control characters are replaced and the length is limited. On Linux, `&`, `<` and `>` are escaped
+  when the server renders markup. On Windows the toast is built through XML DOM calls, so the text cannot add elements,
+  actions or a protocol launch. On macOS the strings are not interpreted.
+* **A notification's `url` must be one of the manifest's deep-link schemes**, and it is checked again when the click
+  arrives. A click can only hand the app's own page one of its own deep links; it never opens a browser or another app.
+  The URL is still untrusted input to the page, like any [deep link](#deep-links-and-the-single-instance): it may come
+  from the operating system's notification store, written by an earlier version of the app.
+* **The rate limit is 30 a minute**, against a buggy page loop.
+* **Notifications are visible on the lock screen and in the notification history** (macOS Notification Center, GNOME's
+  message tray, Windows Action Center), and macOS stores the URL with the notification. **Never put a secret, a token
+  or personal data the user would not want on the lock screen in a title, body or URL.**
+* On Windows the shell writes `HKCU\Software\Classes\AppUserModelId\<id>` (per user, no elevation); the sample
+  installer removes it on uninstall.
+
 ## The shell's releases
 
 * **Ship only the release assets** (`grafida-shell-*` and, on Linux, `grafida-launcher-*` from the release page). The

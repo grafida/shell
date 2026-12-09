@@ -55,3 +55,14 @@ Moved from the root `AGENTS.md`; same rules, loaded on demand.
   Wayland `app_id` and X11 `WM_CLASS`, so a packaged app's desktop entry must be named
   `<id>.desktop`), and `WEBKIT_DISABLE_DMABUF_RENDERER` per `webview.dmabufRenderer`. The user's
   own value of that variable always wins.
+- **Notifications (`src/linux/notify.rs`) are `org.freedesktop.Notifications` over gio's D-Bus API**: no new crate and no
+  new NEEDED library. Everything is asynchronous (`DBusConnection::call`, `signal_subscribe`) on the GTK main context
+  tao drives; never `call_sync` from a notification (only `bus_get_sync`, a local connect). `GetCapabilities` (3 s)
+  decides `no_service` (not cached when it fails: most daemons are D-Bus activatable) and whether `actions` and
+  `body-markup` exist (the body is escaped when it does; the summary never is). The signals are `ActionInvoked` (only
+  `default`, only for ids this shell created), `ActivationToken` (spec 1.2, arrives before `ActionInvoked`) and
+  `NotificationClosed`. On a click the token goes to `gtk_window().set_startup_id()` before the window is raised, so a
+  Wayland compositor accepts the focus request (xdg-activation). **A click after the app quit is not supported**:
+  `ActionInvoked` goes to a D-Bus connection that no longer exists.
+- **`webview.backgroundThrottling` has nothing to set on WebKitGTK** (no RunningBoard, no process suspension, no public
+  setting); the shell logs that once. `scripts/dev/timers.sh` shows it.

@@ -74,3 +74,16 @@ Moved from the root `AGENTS.md`; same rules, loaded on demand.
   the WebView2 loader statically: the shell imports system DLLs only. `#![windows_subsystem =
   "windows"]`: no console; started from a terminal it attaches to that console for `--dev` logging.
   Cross-check with `cargo xwin clippy --target x86_64-pc-windows-msvc --workspace --all-targets`.
+- **Notifications (`src/windows/notify.rs`) are toasts through `Windows.UI.Notifications`** (`windows` 0.62).
+  The AppUserModelID is the manifest `id`, registered lazily under `HKCU\Software\Classes\AppUserModelId\<id>`
+  (`DisplayName`, `IconUri`, never overwriting an existing value); the shell does **not** call
+  `SetCurrentProcessExplicitAppUserModelID` (it would split a pinned taskbar icon from the running window). **Not yet verified on a Windows
+  machine** (grafida/shell#2's W2: whether a toast appears with the registry key alone; if not, call it at the top of
+  `run()` and have the installer's shortcuts carry the same AppUserModelID). The toast's XML is built through
+  DOM calls only, never by formatting a string. `ToastNotification.Activated` runs on a thread-pool thread and only
+  posts `UserEvent::Open`; `Toasts::live` keeps the last 64 toasts so their handlers stay connected. There is no cold
+  start (no protocol activation, no COM activator). `POST /_native/open-urls` now exists on Windows when the manifest
+  has `deepLinks`, to deliver notification clicks (there is still no scheme registration or single instance).
+- **`webview.backgroundThrottling: false` adds Chromium's `--disable-background-timer-throttling
+  --disable-renderer-backgrounding --disable-backgrounding-occluded-windows` to the WebView2 browser arguments**;
+  `fit()` still hides the webview when minimised.

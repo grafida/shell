@@ -57,7 +57,8 @@ try {
 Codes you can meet: `bad_request` (400, malformed arguments), `not_found` (404), `method_not_allowed` (405, with an
 `Allow` header naming the endpoint's method), `dialog_busy` (409, a dialog is already open: only one at a time),
 `unsupported_url` (400), `unknown_file_token` and `stale_file_token` (400), `open_failed` and `reveal_failed` (500, the
-operating system could not do it; `detail` has the reason).
+operating system could not do it; `detail` has the reason). The notification codes are in
+[Notifications](#notifications).
 
 ## Files are tokens, not paths
 
@@ -168,6 +169,90 @@ const stop = await GrafidaShell.onOpenUrl((url) => {
 * Internally the shell queues the URL and dispatches a `shell:open-url` event on `window` (`detail: {url}`), and
   `onOpenUrl` collects the queue with `POST _native/open-urls`. Under Wayland (GNOME in particular) the compositor may
   only flash the window instead of focusing it.
+
+### Notifications
+
+If the [manifest](manifest.md#notifications) has `notifications`, the page can show system notifications (macOS
+Notification Center, a freedesktop notification daemon on Linux, toasts on Windows). Needs shell 0.5.0 and shell-php
+0.4.0.
+
+```js
+const status = await GrafidaShell.notificationStatus();
+if (status.supported) {
+    // Subscribe first: a click that arrives before you subscribe waits in the shell's queue.
+    await GrafidaShell.onOpenUrl((url) => router.go(parseMyAppUrl(url)));
+
+    // From a settings toggle, not from the first background notification: on macOS this shows the system prompt.
+    const asked = await GrafidaShell.requestNotificationPermission();
+
+    if (asked.permission === 'granted') {
+        try {
+            const {id} = await GrafidaShell.notify({title: 'Ticket 42', body: 'The customer replied.', url: 'myapp://ticket/42'});
+        } catch (e) {
+            if (e instanceof GrafidaShell.ShellError) {
+                console.warn('Not shown:', e.code, e.detail);
+            }
+        }
+    }
+} else {
+    // status.reason says why: see the table below
+}
+```
+
+* `notificationStatus()` and `requestNotificationPermission()` **never reject**, and `notificationStatus()` never shows a
+  prompt. Both resolve to `{supported, permission, reason, clicks}`:
+  * `permission` is `granted`, `denied`, `prompt` (macOS, the user has not been asked yet) or `unsupported`;
+    `supported` is `permission !== 'unsupported'`.
+  * `clicks` says whether clicking a notification will reach the page: `true` on macOS and Windows, on Linux whether
+    the notification server lists the `actions` capability, and `false` when unsupported.
+  * `reason` is `null` when supported, and otherwise one of: `no_shell` (the page is not hosted by the shell),
+    `not_enabled` (the manifest has no `notifications`, or the shell is older than 0.5.0), `unbundled` (macOS, the app
+    is not running from an `.app`: this includes a `--dev` run), `no_service` (Linux: no session bus, or nothing
+    answers `org.freedesktop.Notifications`: a bare window manager needs a daemon such as dunst or mako),
+    `unavailable` (Windows, or any other platform failure), or the code of a `ShellError`.
+* `requestNotificationPermission()` shows the system prompt where there is one (macOS) and the user has not answered
+  yet; elsewhere it answers what `notificationStatus()` would. `notify()` also asks first on macOS if the permission is
+  not determined yet, and then waits for the user.
+* `notify({title, body?, url?})` resolves to `{id}` (16 hex characters). The text is **plain text**: control characters
+  become spaces (a body keeps its line breaks, at most two in a row), the title is cut to 200 characters and the body
+  to 1000, each ending in `…` when cut. An empty title is refused.
+* `url` must be one of your [deep links](#deep-links): a URL of one of the manifest's `deepLinks.schemes`. Without
+  `deepLinks`, any `url` is refused.
+* **A click always brings the window forward.** With a `url`, it is delivered exactly like an external deep link, to the
+  handlers subscribed with `onOpenUrl()`, once. A page that wants notification clicks must subscribe with `onOpenUrl()`.
+* At most 30 notifications are accepted in 60 seconds; send one summary notification when a check finds many things.
+
+`notify()` rejects with `ShellUnavailableError` outside the shell, and otherwise with a `ShellError`:
+
+| `error.code` | Status | When |
+|---|---|---|
+| `not_found` | 404 | The manifest has no `notifications` (or the shell is older than 0.5.0). |
+| `bad_request` | 400 | The body is not an object; `title` is missing, not a string, or empty after cleaning; `body` or `url` has the wrong type. |
+| `unsupported_url` | 400 | `url` is not a URL of one of the manifest's `deepLinks.schemes`. |
+| `notifications_unsupported` | 503 | The platform or build cannot show notifications; `error.detail` is `unbundled`, `no_service` or `unavailable`. |
+| `notifications_denied` | 403 | The user (or a policy) turned notifications off for the app, or refused the prompt. |
+| `too_many_notifications` | 429 | More than 30 notifications in the last 60 seconds. |
+| `notify_failed` | 500 | The platform refused this one; `error.detail` is its message. |
+
+Per platform:
+
+* **macOS** needs the packaged `.app` (ad-hoc signing is enough locally). Run with `--dev`, the status is `unsupported`
+  with the reason `unbundled`. Banners show **while the app is frontmost** too: decide in the page whether to notify
+  when the window has the focus. A click on a notification of an app that has quit starts the app again, and the URL
+  reaches `onOpenUrl()` once the page has subscribed.
+* **Linux** talks to `org.freedesktop.Notifications`. Without the server's `actions` capability the notification
+  shows, but a click cannot reach the page (`clicks` is `false`). Under Wayland (GNOME in particular) the compositor
+  may only flash the window instead of focusing it. **A click after the app has quit is not supported**: the click goes
+  to a connection that no longer exists, and depending on the desktop it starts the app at its start page without the
+  URL, or does nothing.
+* **Windows** shows a toast under the app's AppUserModelID (the manifest `id`), which the shell registers for the user
+  under `HKCU\Software\Classes\AppUserModelId\<id>`. Windows may refuse to give the app the foreground after a
+  click on a toast and only flash its taskbar button. **A click after the app has quit, or on a toast in Action
+  Center that has left the screen, may do nothing**: Windows has no deep-link registration or single instance in the
+  shell yet.
+
+Closing the window quits the app on every platform, and then no notification is sent: a page can only notify while
+the app is running.
 
 ### Clipboard
 
@@ -283,6 +368,9 @@ never cached, and does not reach your worker:
 | POST | `window/theme` | `{theme}` | `{"ok":true}` |
 | POST | `window/title` | `{title}` | `{"ok":true}` |
 | POST | `quit` | | `{"ok":true}` |
+| GET | `notifications` | | `{supported, permission, reason, clicks}`. Only when the manifest has `notifications`; otherwise `404 not_found`. |
+| POST | `notifications/permission` | | The same shape; shows the system prompt on macOS if the user has not been asked (and waits for the answer). Same `404` rule. |
+| POST | `notify` | `{title, body?, url?}` | `{id}`, or an error from [the table](#notifications). Same `404` rule. |
 | POST | `open-urls` | | `{urls:[…]}`: the deep links not collected yet, oldest first, and the queue is emptied. Only when the manifest has `deepLinks`; otherwise `404 not_found`. |
 
 Errors are `{"error": "<code>"}` with the HTTP status noted above. An unknown endpoint is `404 not_found`; the wrong

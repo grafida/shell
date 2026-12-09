@@ -81,7 +81,7 @@ flowchart LR
     native -- "native call" --> os
 ```
 
-- Requests for `/_native/*` end at the shell and become operating system calls such as file dialogs. The result goes back to the page as JSON.
+- Requests for `/_native/*` end at the shell and become operating system calls such as file dialogs and, for an app whose manifest opts in, system notifications (`notifications`, `notifications/permission`, `notify`). The result goes back to the page as JSON.
 - All other requests become length-prefixed frames on the worker's stdin. The worker's reply frame comes back on stdout and the shell hands it to the page as an ordinary HTTP response. The page never learns that the worker is a separate process.
 - The UI thread never waits on the worker. Answers are posted back to it and completed there.
 

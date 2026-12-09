@@ -77,3 +77,23 @@ Moved from the root `AGENTS.md`; same rules, loaded on demand.
 - **Selectors and symbols newer than macOS 12 are looked up at run time** (`isInspectable` behind
   `respondsToSelector:`); UTIs and WebKit menu identifiers are string literals. Builds link for 12.0
   (`.cargo/config.toml`, checked from `LC_BUILD_VERSION` by `check-macos-binaries.sh`).
+- **Notifications (`src/macos/notify.rs`, manifest `notifications`) use `UNUserNotificationCenter`, which raises an
+  Objective-C exception in any process that is not an `.app` bundle with a bundle identifier** (`--dev`, `cargo run`).
+  `Center::new` checks `NSBundle` (identifier, and a `.app` path extension) and also gets the centre inside
+  `objc2::exception::catch`; either failing means `notify::Unsupported("unbundled")`, and the log says
+  `notifications: unsupported (not running from an .app bundle)`. The delegate is **not** `MainThreadOnly`
+  (UserNotifications calls it on its own queue, its closure only posts to the event loop), is set in `run()` before
+  `event_loop.run`, so a click that relaunches the app is delivered, and is held by `Center` for the whole loop (the
+  centre keeps it weakly). `willPresentNotification` answers Banner + List + Sound: banners show while the app is
+  frontmost. Completion blocks run on a background queue and only call the `done` callbacks (an `FnOnce` taken out of
+  a `Mutex<Option<_>>`, so a block runs it once). Check with `scripts/dev/notifications.sh` (the recorder, and the
+  unbundled real backend at its end) and against a packaged app (`docs/dev` and the plan's 6.1 steps: the prompt, a
+  banner, a click, a click after quitting).
+- **`webview.backgroundThrottling: false` sets `WKPreferences.inactiveSchedulingPolicy = None` (macOS 14+) and the
+  private `_pageVisibilityBasedProcessSuppressionEnabled` / `_hiddenPageDOMTimerThrottlingEnabled` to NO**, each
+  behind `respondsToSelector:` and set through KVC (the `developerExtrasEnabled` trick); the log lists what applied.
+  The reason: WebKit's `ShouldDropNearSuspendedAssertionAfterDelay` default follows the linked SDK, and the shell is
+  linked against SDK 15.5, so a hidden page's WebContent process is **fully suspended after a delay and its timers
+  stop**. WebKit bug 270609 says `Throttle`/`None` could still suspend: only `scripts/dev/timers.sh` against a
+  release-linked binary (`dist/<label>/debug-automation/macos-arm64/grafida-shell`) proves it. `NSProcessInfo
+  beginActivity` on the shell would not help (the timers run in WebContent).

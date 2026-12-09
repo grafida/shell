@@ -19,6 +19,11 @@ Read before changing `protocol/v1.md`, the fixtures, `src/protocol.rs`, or `sche
 - **`deepLinks` is opt-in**: absent, the shell opens no socket and `POST /_native/open-urls` is `404`, the CLI
   takes no positional argument. A scheme must also differ from the manifest's own `scheme`, which the schema cannot
   say: `Manifest::parse` checks it. `open-urls` is a POST because it empties the queue.
+- **`notifications` is opt-in**: absent, `GET notifications`, `POST notifications/permission` and `POST notify` are `404`,
+  nothing is registered with the system and no delegate is installed. A notification's `url` is held to the
+  `deepLinks` schemes (`notify::Notifications::prepare`, and again when a click delivers it, `click_url`); without
+  `deepLinks` any `url` is refused. The wire protocol is unchanged: these are native endpoints, not worker frames.
+  `webview.backgroundThrottling` (default `true`) is separate from it.
 - **The manifest's contract is `schema/shell.schema.json`**, compiled into the binary. `Manifest::parse()`
   validates against it *before* serde sees the JSON, so errors name the member in the schema's terms.
   The schema's `default` annotations must equal the serde defaults in `src/manifest.rs`;

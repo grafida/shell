@@ -47,9 +47,10 @@ Every setting at its default is omitted here except where shown for illustration
         "restart": {"max": 3, "windowSeconds": 60}
     },
     "dev": {"worker": ["php", "bin/worker.php"]},
-    "webview": {"contextMenu": true, "devtools": "env:MYAPP_DEBUG", "spellCheck": true},
+    "webview": {"contextMenu": true, "devtools": "env:MYAPP_DEBUG", "spellCheck": true, "backgroundThrottling": false},
     "menu": {"preset": "standard", "reservedChords": ["CmdOrCtrl+Shift+V"]},
     "deepLinks": {"schemes": ["myapp"]},
+    "notifications": {},
     "logDir": "auto"
 }
 ```
@@ -70,6 +71,7 @@ Every setting at its default is omitted here except where shown for illustration
 | `webview` | object | no | | See [`webview`](#webview). |
 | `menu` | object | no | | See [`menu`](#menu). |
 | `deepLinks` | object | no | | Opt in to deep links and a single running instance. See [`deepLinks`](#deeplinks). Absent: neither exists. |
+| `notifications` | object | no | | Opt in to system notifications. See [`notifications`](#notifications). Absent: the notification endpoints are `404` and the shell registers nothing with the system. |
 | `logDir` | string | no | `"auto"` | Where the log goes: `"auto"` for the platform's log directory, or a path. A relative path is resolved against the [worker's working directory](#where-the-shell-looks-for-it): the app directory with `--dev`, the manifest's directory once packaged. Use one for development only: a packaged app is often installed where the user cannot write (`/opt/<name>` from a `.deb` or `.rpm`), and then there is no log file at all. See [Troubleshooting](troubleshooting.md#logs). |
 
 ## `window`
@@ -111,6 +113,7 @@ Only used with `--dev`.
 | `devtools` | boolean or `"env:NAME"` | `false` | The web inspector. `true` always, `false` never, `"env:NAME"` only when the environment variable `NAME` is set to something non-empty other than `0`. The `env:` form lets you keep it off for users and turn it on for yourself without rebuilding. |
 | `spellCheck` | boolean | `true` | Turns on the webview's spell checker. Your page still decides per element with the `spellcheck` attribute. |
 | `frameGuard` | boolean | `true` | Only your app may show its pages in a frame: a foreign page your app embeds (an article's `<iframe>`) cannot frame them to overlay them. `false` lets any page frame your pages and, on macOS, lets a foreign frame load and request your app's URLs. Turn it off only when your app has controls of its own. See [The PHP worker](php-worker.md#who-may-frame-your-pages). |
+| `backgroundThrottling` | boolean | `true` | `false` keeps the page's timers running while the window is hidden, minimised or covered, for an app that checks for things in the background. macOS: the webview is told neither to suspend nor to throttle the page (without this a hidden page's timers stop after a while); Windows: Chromium's background timer throttling is turned off; Linux: there is nothing to turn off. `true` leaves each webview's own policy. It costs some power while the window is hidden, and is separate from [`notifications`](#notifications). |
 | `dmabufRenderer` | `"auto"`, `"on"` or `"off"` | `"auto"` | **Linux only.** WebKitGTK's DMA-BUF renderer. `"auto"` turns it off when NVIDIA's proprietary driver is loaded, where it can leave the window blank. The user's own `WEBKIT_DISABLE_DMABUF_RENDERER` environment variable always wins. |
 
 ## `menu`
@@ -128,7 +131,7 @@ Only used with `--dev`.
 
 Lets the operating system open your app with a URL (`myapp://ticket/42`) and hands the URL to your page. It also makes
 the app **single-instance**: launching it again focuses the window that is already open, and passes it the URL.
-**Linux and macOS only**; on Windows the member is accepted and does nothing.
+**Linux and macOS only**. On Windows the operating system does not open the app with these URLs yet (no scheme registration, no single instance); only notification clicks deliver them.
 
 | Member | Type | Meaning |
 |---|---|---|
@@ -143,6 +146,27 @@ Your page collects the URLs with [`GrafidaShell.onOpenUrl()`](javascript.md#deep
 > **A deep link is untrusted input.** Any web page can make the system open `myapp://…`. The shell checks the scheme and
 > the length (2048 bytes) and passes the URL on unchanged; deciding what it means is up to your app, which should treat it
 > as it would a query string. See the [security model](security-model.md#deep-links-and-the-single-instance).
+
+## `notifications`
+
+Opts in to system notifications: [`GrafidaShell.notify()`](javascript.md#notifications). `{}` is enough.
+
+| Member | Type | Default | Meaning |
+|---|---|---|---|
+| `sound` | boolean | `true` | Whether a notification plays the system's default sound. |
+
+Opting in has these effects:
+
+* **macOS**: the shell uses `UNUserNotificationCenter`, and asks the user for permission the first time (or when the page
+  calls `requestNotificationPermission()`). It works only in the packaged `.app`: `--dev` reports `unbundled`.
+* **Linux**: the shell talks to the session bus's `org.freedesktop.Notifications` and sets the `desktop-entry` hint to
+  the manifest `id`. [shell-packager](packaging.md) 0.8.0 and later adds `X-GNOME-UsesNotifications=true` to the desktop
+  entry.
+* **Windows**: the first notification registers the manifest `id` as the app's AppUserModelID under
+  `HKCU\Software\Classes\AppUserModelId\<id>` (name and icon, for this user only, without elevation).
+
+A notification's `url` must be one of the [`deepLinks`](#deeplinks) schemes. See the
+[security model](security-model.md#notifications).
 
 ## Rules of thumb
 

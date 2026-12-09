@@ -17,6 +17,16 @@ Moved from the root `AGENTS.md`; same rules, loaded on demand.
   `tests/apps/deeplinks`, with the real `shell.js` (`../shell-php/resources/shell.js`): a cold-start URL, a second launch
   that forwards and exits 0, refusals (78), a stale socket, the socket's modes and its removal on a clean exit. It
   needs `cargo build --features automation` and takes HOME and the runtime directory from a scratch folder.
+- **`scripts/dev/notifications.sh` checks system notifications on Linux and macOS** against `tests/apps/notifications`
+  with the real `shell.js` (`SHELL_JS` from a worktree): through the automation channel's **recorder** (no real
+  notification appears), the status, `notify()` and what it records, a click reaching `onOpenUrl()` exactly once, a click
+  restoring a minimised or hidden window, the refusals, the denied/prompt/unsupported permissions, the rate limit on a
+  fresh shell, an app without `notifications`; on macOS it ends with the real backend in an unbundled run
+  (`SHELL_NOTIFICATIONS=system`), which must report `unbundled`. **`scripts/dev/timers.sh [minutes] [app dir]`** is the
+  background-timer probe (a 10 s interval in a minimised window; PASS when the largest gap is at most 75 s); on macOS run
+  it with `SHELL_BIN` set to the release-linked `debug-automation` build.
+  The automation channel has four more commands for them (`src/automation.rs`): `notified`, `notification-click`,
+  `notification-permission` and `window-state`; the first three answer `no recorder` when the real backend is in use.
 - **`scripts/dev/parity-macos.sh` is its macOS counterpart** (grafida/grafida#88), with the same
   checks plus the Blob guard and the shell-SIGKILL lifetime checks. It isolates with `HOME` +
   `CFFIXED_USER_HOME` (Grafida's data, its log and WebKit's website data follow both) and sets
