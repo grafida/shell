@@ -302,6 +302,28 @@ pub fn escape_markup(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// The `actions` array for `Notify`: the default action ("Open") only when the server has the
+/// `actions` capability, so a click can reach the shell.
+#[cfg(any(target_os = "linux", test))]
+pub fn actions(capabilities: &[String]) -> Vec<&'static str> {
+    if capabilities.iter().any(|c| c == "actions") {
+        vec!["default", "Open"]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The body for `Notify`: escaped when the server renders markup (`body-markup`), as it is
+/// otherwise.
+#[cfg(any(target_os = "linux", test))]
+pub fn body_for(capabilities: &[String], body: &str) -> String {
+    if capabilities.iter().any(|c| c == "body-markup") {
+        escape_markup(body)
+    } else {
+        body.to_string()
+    }
+}
+
 /// Records what would have been shown, and answers like a platform whose permission is
 /// [`Recorder::permission`]. For the automation channel and the tests.
 #[cfg(any(test, all(feature = "automation", debug_assertions)))]
@@ -501,6 +523,18 @@ mod tests {
     fn markup_is_escaped_in_the_right_order() {
         assert_eq!(escape_markup("a<b>&c"), "a&lt;b&gt;&amp;c");
         assert_eq!(escape_markup("&lt;"), "&amp;lt;");
+    }
+
+    #[test]
+    fn linux_actions_and_markup_follow_the_servers_capabilities() {
+        let caps = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(actions(&caps(&["body", "actions"])), ["default", "Open"]);
+        assert!(actions(&caps(&["body"])).is_empty());
+        assert_eq!(
+            body_for(&caps(&["body-markup"]), "a <b> & c"),
+            "a &lt;b&gt; &amp; c"
+        );
+        assert_eq!(body_for(&caps(&["body"]), "a <b> & c"), "a <b> & c");
     }
 
     #[test]

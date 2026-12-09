@@ -9,6 +9,7 @@
 mod alert;
 mod decoration;
 pub mod environment;
+mod notify;
 mod scheme;
 
 use std::{
@@ -42,7 +43,6 @@ use crate::{
     log::Log,
     manifest::Theme,
     navigation::{self, Decision},
-    notify,
     supervisor::{self, Notice, Supervisor},
 };
 
@@ -56,9 +56,16 @@ pub enum UserEvent {
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
     /// A notification call for the UI-thread backend (`notify`).
-    Notify(notify::Call),
+    Notify(crate::notify::Call),
     /// A second launch, or a deep link: bring the window forward, and give the page the URL.
     Open(Option<String>),
+    /// A notification was clicked: `url` has been checked again against the app's schemes; `token`
+    /// is the server's `ActivationToken` (xdg-activation), which lets a Wayland compositor accept
+    /// the focus request.
+    NotificationClicked {
+        url: Option<String>,
+        token: Option<String>,
+    },
     Quit,
     #[cfg(all(feature = "automation", debug_assertions))]
     Automation(crate::automation::Command),
@@ -224,10 +231,25 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         None => bridge,
     };
     // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
-    let notify_backend: Option<Box<dyn notify::Backend>> = manifest
-        .notifications
-        .as_ref()
-        .map(|_| Box::new(notify::Unsupported("unavailable")) as Box<dyn notify::Backend>);
+    let notify_backend: Option<Box<dyn crate::notify::Backend>> =
+        manifest.notifications.as_ref().map(|_| {
+            let clicked = {
+                let post = Mutex::new(proxy.clone());
+                let links = deep_links.clone();
+                move |url: Option<String>, token: Option<String>| {
+                    let url = crate::notify::click_url(url, links.as_ref());
+                    let _ = post
+                        .lock()
+                        .unwrap()
+                        .send_event(UserEvent::NotificationClicked { url, token });
+                }
+            };
+            log.line(
+                "shell",
+                "notifications: org.freedesktop.Notifications (gio)",
+            );
+            Box::new(notify::Bus::new(&manifest, clicked)) as Box<dyn crate::notify::Backend>
+        });
     let bridge = match &manifest.notifications {
         Some(n) => {
             let schemes = deep_links
@@ -235,7 +257,7 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 .map(|l| l.schemes.clone())
                 .unwrap_or_default();
             let post = Mutex::new(proxy.clone());
-            bridge.with_notifications(Arc::new(notify::Notifications::new(
+            bridge.with_notifications(Arc::new(crate::notify::Notifications::new(
                 schemes,
                 n.sound,
                 move |call| {
@@ -418,26 +440,19 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             }
             Event::UserEvent(UserEvent::Notify(call)) => {
                 if let Some(backend) = &notify_backend {
-                    notify::dispatch(&**backend, call);
+                    crate::notify::dispatch(&**backend, call);
                 }
             }
             Event::UserEvent(UserEvent::Open(url)) => {
-                // Under Wayland (GNOME in particular) focus-stealing prevention may let the
-                // window only flash its taskbar entry; that is the compositor's decision.
-                window.set_minimized(false);
-                window.set_visible(true);
-                window.set_focus();
-                if let (Some(links), Some(url)) = (&deep_links, url) {
-                    log.line("shell", "deep link received");
-                    links.queue.push(url.clone());
-                    webview.evaluate_javascript(
-                        &crate::deeplink::dispatch_script(&url),
-                        None,
-                        None,
-                        gio::Cancellable::NONE,
-                        |_| {},
-                    );
+                bring_forward(&window, &webview, url, deep_links.as_ref(), &log);
+            }
+            Event::UserEvent(UserEvent::NotificationClicked { url, token }) => {
+                // The compositor's activation token, so that a Wayland compositor accepts the
+                // focus request (xdg-activation).
+                if let Some(token) = token {
+                    window.gtk_window().set_startup_id(&token);
                 }
+                bring_forward(&window, &webview, url, deep_links.as_ref(), &log);
             }
             Event::UserEvent(UserEvent::Quit) => stop(control_flow, exit.get()),
             _ => {}
@@ -793,6 +808,33 @@ impl Host for LinuxHost {
 
     fn webview_version(&self) -> String {
         webkit_version()
+    }
+}
+
+/// Shows and focuses the window; and, for an app with deep links, queues `url` for the page and
+/// tells it.
+fn bring_forward(
+    window: &Window,
+    webview: &WebView,
+    url: Option<String>,
+    links: Option<&crate::deeplink::DeepLinks>,
+    log: &Log,
+) {
+    // Under Wayland (GNOME in particular) focus-stealing prevention may let the window only flash
+    // its taskbar entry; that is the compositor's decision.
+    window.set_minimized(false);
+    window.set_visible(true);
+    window.set_focus();
+    if let (Some(links), Some(url)) = (links, url) {
+        log.line("shell", "deep link received");
+        links.queue.push(url.clone());
+        webview.evaluate_javascript(
+            &crate::deeplink::dispatch_script(&url),
+            None,
+            None,
+            gio::Cancellable::NONE,
+            |_| {},
+        );
     }
 }
 
