@@ -64,6 +64,7 @@ use crate::{
     log::Log,
     manifest::Theme,
     navigation::{self, Decision},
+    notify,
     supervisor::{self, Notice, Supervisor},
 };
 
@@ -89,6 +90,8 @@ pub enum UserEvent {
     SetTheme(Theme),
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
+    /// A notification call for the UI-thread backend (`notify`).
+    Notify(notify::Call),
     /// The WebView2 environment or controller completion handler has stored its result in
     /// [`CREATED`] (COM objects are not `Send`, so they cannot travel in the event).
     Created,
@@ -283,16 +286,38 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         proxy: Mutex::new(proxy.clone()),
         runtime: runtime.clone(),
     });
-    let bridge = Some(
-        Bridge::new(
-            origin.clone(),
-            manifest.worker.max_body_bytes,
-            manifest.no_store_paths.clone(),
-            host,
-            supervisor.clone(),
-        )
-        .with_frame_guard(manifest.webview.frame_guard),
-    );
+    let bridge = Bridge::new(
+        origin.clone(),
+        manifest.worker.max_body_bytes,
+        manifest.no_store_paths.clone(),
+        host,
+        supervisor.clone(),
+    )
+    .with_frame_guard(manifest.webview.frame_guard);
+    // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
+    let notify_backend: Option<Box<dyn notify::Backend>> = manifest
+        .notifications
+        .as_ref()
+        .map(|_| Box::new(notify::Unsupported("unavailable")) as Box<dyn notify::Backend>);
+    let bridge = match &manifest.notifications {
+        Some(n) => {
+            let schemes = launch
+                .deep_links
+                .as_ref()
+                .map(|l| l.schemes.clone())
+                .unwrap_or_default();
+            let post = Mutex::new(proxy.clone());
+            bridge.with_notifications(Arc::new(notify::Notifications::new(
+                schemes,
+                n.sound,
+                move |call| {
+                    let _ = post.lock().unwrap().send_event(UserEvent::Notify(call));
+                },
+            )))
+        }
+        None => bridge,
+    };
+    let bridge = Some(bridge);
     let devtools = manifest.webview.devtools.enabled(|k| std::env::var(k).ok());
     log.line(
         "shell",
@@ -498,6 +523,11 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 dialog::answer(&window, &picks, request)
             }
             Event::UserEvent(UserEvent::ReadClipboard(done)) => done(read_clipboard(hwnd)),
+            Event::UserEvent(UserEvent::Notify(call)) => {
+                if let Some(backend) = &notify_backend {
+                    notify::dispatch(&**backend, call);
+                }
+            }
             #[cfg(all(feature = "automation", debug_assertions))]
             Event::UserEvent(UserEvent::Automation(command)) => {
                 automation::run(webview.as_ref(), hwnd, &picks, command)

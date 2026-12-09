@@ -113,6 +113,8 @@ pub struct Bridge {
     frame_guard: bool,
     /// The deep links the page has not collected; `None` when the manifest has no `deepLinks`.
     pub(crate) open_urls: Option<Arc<crate::deeplink::OpenUrls>>,
+    /// The notification rules; `None` when the manifest has no `notifications`.
+    pub(crate) notifications: Option<Arc<crate::notify::Notifications>>,
 }
 
 impl Bridge {
@@ -133,7 +135,15 @@ impl Bridge {
             dialog_open: Arc::new(Mutex::new(false)),
             frame_guard: true,
             open_urls: None,
+            notifications: None,
         }
+    }
+
+    /// Turns on `GET /_native/notifications`, `POST /_native/notifications/permission` and
+    /// `POST /_native/notify` (the manifest's `notifications`). Without it all three are 404.
+    pub fn with_notifications(mut self, n: Arc<crate::notify::Notifications>) -> Bridge {
+        self.notifications = Some(n);
+        self
     }
 
     /// Turns on `POST /_native/open-urls`, which drains `queue` (the manifest's `deepLinks`).
@@ -949,5 +959,58 @@ pub(crate) mod tests {
             "delivered once"
         );
         assert_eq!(call(&b, "GET", "/_native/open-urls", &[], "").status, 405);
+    }
+
+    #[test]
+    fn a_foreign_page_cannot_notify() {
+        use crate::notify::{Notifications, Recorder, dispatch};
+        let recorder = Arc::new(Recorder::default());
+        let backend = recorder.clone();
+        let b =
+            bridge()
+                .0
+                .with_notifications(Arc::new(Notifications::new(vec![], true, move |c| {
+                    dispatch(&backend, c)
+                })));
+        let body = r#"{"title":"phish"}"#;
+        assert_eq!(
+            call(
+                &b,
+                "POST",
+                "/_native/notify",
+                &[("origin", "https://evil.example")],
+                body
+            )
+            .status,
+            403
+        );
+        assert_eq!(
+            call(
+                &b,
+                "POST",
+                "/_native/notify",
+                &[("sec-fetch-site", "cross-site")],
+                body
+            )
+            .status,
+            403
+        );
+        let mut headers = HeaderMap::new();
+        http::append(&mut headers, "content-type", "application/json");
+        let (tx, rx) = mpsc::channel();
+        b.handle(
+            Request {
+                method: "POST".into(),
+                url: "shell://other/_native/notify".into(),
+                headers,
+                body: body.as_bytes().to_vec(),
+            },
+            Box::new(move |r| tx.send(r).unwrap()),
+        );
+        assert_eq!(rx.recv().unwrap().status, 404);
+        assert!(recorder.shown.lock().unwrap().is_empty());
+        // The control: the app's own page is let through.
+        assert_eq!(call(&b, "POST", "/_native/notify", &[], body).status, 200);
+        assert_eq!(recorder.shown.lock().unwrap().len(), 1);
     }
 }

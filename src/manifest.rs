@@ -45,6 +45,17 @@ pub struct Manifest {
     /// Opt-in deep links and single instance. `None`: the feature is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deep_links: Option<DeepLinks>,
+    /// Opt-in system notifications. `None`: the feature is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notifications: Option<Notifications>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Notifications {
+    /// Whether a notification plays the system's default sound.
+    #[serde(default = "yes")]
+    pub sound: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +149,9 @@ pub struct Webview {
     /// and the frame-buster script in every frame; on macOS also the source-frame checks (M1).
     #[serde(default = "yes")]
     pub frame_guard: bool,
+    /// `false` keeps the page's timers running while the window is hidden (see the schema).
+    #[serde(default = "yes")]
+    pub background_throttling: bool,
     #[serde(default)]
     pub dmabuf_renderer: DmabufRenderer,
 }
@@ -149,6 +163,7 @@ impl Default for Webview {
             devtools: Devtools::default(),
             spell_check: true,
             frame_guard: true,
+            background_throttling: true,
             dmabuf_renderer: DmabufRenderer::default(),
         }
     }
@@ -545,6 +560,60 @@ mod tests {
     }
 
     #[test]
+    fn notifications_are_off_unless_the_manifest_opts_in() {
+        assert_eq!(
+            Manifest::parse(&minimal().to_string())
+                .unwrap()
+                .notifications,
+            None
+        );
+        let mut v = minimal();
+        v["notifications"] = json!({});
+        assert_eq!(
+            Manifest::parse(&v.to_string()).unwrap().notifications,
+            Some(Notifications { sound: true })
+        );
+        v["notifications"] = json!({"sound": false});
+        assert!(
+            !Manifest::parse(&v.to_string())
+                .unwrap()
+                .notifications
+                .unwrap()
+                .sound
+        );
+    }
+
+    #[test]
+    fn notifications_reject_unknown_members() {
+        for bad in [
+            json!({"sounds": true}),
+            json!({"sound": "yes"}),
+            json!(true),
+            json!([]),
+        ] {
+            let mut v = minimal();
+            v["notifications"] = bad.clone();
+            assert!(Manifest::parse(&v.to_string()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn background_throttling_defaults_on() {
+        let m = Manifest::parse(&minimal().to_string()).unwrap();
+        assert!(m.webview.background_throttling);
+        let mut v = minimal();
+        v["webview"] = json!({"backgroundThrottling": false});
+        assert!(
+            !Manifest::parse(&v.to_string())
+                .unwrap()
+                .webview
+                .background_throttling
+        );
+        v["webview"] = json!({"backgroundThrottling": "no"});
+        assert!(Manifest::parse(&v.to_string()).is_err());
+    }
+
+    #[test]
     fn integers_stay_inside_the_wire_range() {
         let mut v = minimal();
         v["worker"]["maxBodyBytes"] = json!(9_007_199_254_740_992_u64);
@@ -557,8 +626,12 @@ mod tests {
     #[test]
     fn schema_defaults_match_the_shell_defaults() {
         let schema: Value = serde_json::from_str(SCHEMA).unwrap();
+        // `notifications` is opt-in: add it (empty) so serde's defaults inside it are applied too.
+        let mut with_notifications = minimal();
+        with_notifications["notifications"] = json!({});
         let applied =
-            serde_json::to_value(Manifest::parse(&minimal().to_string()).unwrap()).unwrap();
+            serde_json::to_value(Manifest::parse(&with_notifications.to_string()).unwrap())
+                .unwrap();
 
         let mut checked = 0;
         walk_defaults(&schema, &schema, "", &applied, &mut checked);

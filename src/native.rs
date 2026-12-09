@@ -4,7 +4,7 @@
 //! A dialog answers with **tokens, never paths** ([`crate::tokens`]). Only one dialog is open at a
 //! time; a second request while one is open gets `409 dialog_busy`.
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Instant};
 
 use serde_json::{Value, json};
 
@@ -12,6 +12,7 @@ use crate::{
     bridge::{Bridge, FileFilter, Picked},
     http::{Request, Response},
     manifest::Theme,
+    notify::{Call, Notifications, NotifyError},
     protocol::PROTOCOL_VERSION,
     supervisor::Responder,
     tokens::{Kind, TokenStore},
@@ -25,6 +26,8 @@ pub fn handle(bridge: &Bridge, endpoint: &str, request: Request, respond: Respon
         "info" => "GET",
         // POST: it empties the queue, and a GET must change nothing (security-model.md).
         "open-urls" if bridge.open_urls.is_some() => "POST",
+        "notifications" if bridge.notifications.is_some() => "GET",
+        "notifications/permission" | "notify" if bridge.notifications.is_some() => "POST",
         "dialog/open-file"
         | "dialog/select-folder"
         | "dialog/save-file"
@@ -78,6 +81,13 @@ pub fn handle(bridge: &Bridge, endpoint: &str, request: Request, respond: Respon
                 200,
                 &json!({"urls": urls.unwrap_or_default()}),
             ));
+        }
+        "notifications" | "notifications/permission" | "notify" => {
+            let n = bridge
+                .notifications
+                .clone()
+                .expect("matched only when the manifest opts in");
+            notifications(&n, endpoint, &body, respond);
         }
         "dialog/open-file" => {
             let Some(filters) = filters(&body) else {
@@ -170,6 +180,45 @@ pub fn handle(bridge: &Bridge, endpoint: &str, request: Request, respond: Respon
     }
 }
 
+/// The three notification endpoints (the manifest's `notifications`).
+fn notifications(n: &Notifications, endpoint: &str, body: &Value, respond: Responder) {
+    match endpoint {
+        "notifications" => n.post(Call::Status(Box::new(move |status| {
+            respond(Response::json(200, &status.to_json()))
+        }))),
+        "notifications/permission" => n.post(Call::RequestPermission(Box::new(move |status| {
+            respond(Response::json(200, &status.to_json()))
+        }))),
+        _ => {
+            let notification = match n.prepare(body) {
+                Ok(notification) => notification,
+                Err(code) => return respond(Response::error(400, code)),
+            };
+            if !n.admit(Instant::now()) {
+                return respond(Response::error(429, "too_many_notifications"));
+            }
+            let id = notification.id.clone();
+            n.post(Call::Show(
+                notification,
+                Box::new(move |result| {
+                    respond(match result {
+                        Ok(()) => Response::json(200, &json!({"id": id})),
+                        Err(NotifyError::Unsupported(reason)) => Response::json(
+                            503,
+                            &json!({"error": "notifications_unsupported", "detail": reason}),
+                        ),
+                        Err(NotifyError::Denied) => Response::error(403, "notifications_denied"),
+                        Err(NotifyError::Failed(message)) => Response::json(
+                            500,
+                            &json!({"error": "notify_failed", "detail": message}),
+                        ),
+                    })
+                }),
+            ));
+        }
+    }
+}
+
 /// `filters: [{name, extensions[]}]`; absent means no filter. `None` when malformed.
 fn filters(body: &Value) -> Option<Vec<FileFilter>> {
     let Some(list) = body.get("filters") else {
@@ -244,9 +293,17 @@ fn file_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::bridge::{
-        FILE_PATH_HEADER,
-        tests::{bridge, call, json},
+    use std::sync::Arc;
+
+    use crate::{
+        bridge::{
+            FILE_PATH_HEADER,
+            tests::{bridge, call, json},
+        },
+        notify::{
+            Backend, Notification, Notifications, NotifyError, Permission, Recorder, Status,
+            dispatch,
+        },
     };
 
     #[test]
@@ -494,6 +551,188 @@ mod tests {
         assert_eq!(
             host.calls.lock().unwrap().as_slice(),
             ["theme Dark", "title Draft — Grafida", "quit"]
+        );
+    }
+
+    /// A bridge whose notification rules answer synchronously from a shared recorder.
+    fn notifying() -> (
+        crate::bridge::Bridge,
+        Arc<crate::bridge::tests::Echo>,
+        Arc<Recorder>,
+    ) {
+        let (b, _, echo) = bridge();
+        let recorder = Arc::new(Recorder::default());
+        let backend = recorder.clone();
+        let rules = Notifications::new(vec!["myapp".into()], true, move |call| {
+            dispatch(&backend, call)
+        });
+        (b.with_notifications(Arc::new(rules)), echo, recorder)
+    }
+
+    #[test]
+    fn notification_endpoints_exist_only_when_the_manifest_opts_in() {
+        let (b, _, echo) = bridge();
+        for (method, path) in [
+            ("GET", "/_native/notifications"),
+            ("POST", "/_native/notifications/permission"),
+            ("POST", "/_native/notify"),
+        ] {
+            assert_eq!(call(&b, method, path, &[], "{}").status, 404, "{path}");
+        }
+        assert!(echo.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notification_methods() {
+        let (b, _, _) = notifying();
+        let r = call(&b, "POST", "/_native/notifications", &[], "");
+        assert_eq!(r.status, 405);
+        assert_eq!(r.headers["allow"], vec!["GET"]);
+        let r = call(&b, "GET", "/_native/notify", &[], "");
+        assert_eq!(r.status, 405);
+        assert_eq!(r.headers["allow"], vec!["POST"]);
+        let r = call(&b, "GET", "/_native/notifications/permission", &[], "");
+        assert_eq!(r.status, 405);
+        assert_eq!(r.headers["allow"], vec!["POST"]);
+    }
+
+    #[test]
+    fn notify_shows_and_answers_its_id() {
+        let (b, _, recorder) = notifying();
+        let r = call(
+            &b,
+            "POST",
+            "/_native/notify",
+            &[],
+            r#"{"title":"T","body":"B\r\nC","url":"myapp://ticket/42"}"#,
+        );
+        assert_eq!(r.status, 200);
+        let id = json(&r)["id"].as_str().unwrap().to_string();
+        assert_eq!(id.len(), 16);
+        assert!(
+            id.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase())
+        );
+        let shown = recorder.shown.lock().unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            shown[0],
+            Notification {
+                id,
+                title: "T".into(),
+                body: "B\nC".into(),
+                url: Some("myapp://ticket/42".into()),
+                sound: true,
+            }
+        );
+    }
+
+    #[test]
+    fn notify_refuses_bad_requests_and_foreign_urls() {
+        let (b, _, recorder) = notifying();
+        for (body, code) in [
+            (
+                r#"{"title":"T","url":"https://evil.example/"}"#,
+                "unsupported_url",
+            ),
+            (
+                r#"{"title":"T","url":"javascript:alert(1)"}"#,
+                "unsupported_url",
+            ),
+            (r#"{"title":""}"#, "bad_request"),
+            (r#"{"title":"T","body":5}"#, "bad_request"),
+            (r#"{}"#, "bad_request"),
+        ] {
+            let r = call(&b, "POST", "/_native/notify", &[], body);
+            assert_eq!(r.status, 400, "{body}");
+            assert_eq!(json(&r)["error"], code, "{body}");
+        }
+        assert_eq!(call(&b, "POST", "/_native/notify", &[], "[1]").status, 400);
+        assert!(recorder.shown.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notify_maps_the_platforms_answers() {
+        let (b, _, recorder) = notifying();
+        let notify = || call(&b, "POST", "/_native/notify", &[], r#"{"title":"T"}"#);
+
+        *recorder.permission.lock().unwrap() = Permission::Denied;
+        let r = notify();
+        assert_eq!(r.status, 403);
+        assert_eq!(json(&r)["error"], "notifications_denied");
+
+        *recorder.permission.lock().unwrap() = Permission::Unsupported;
+        let r = notify();
+        assert_eq!(r.status, 503);
+        assert_eq!(json(&r)["error"], "notifications_unsupported");
+        assert_eq!(json(&r)["detail"], "unavailable");
+
+        *recorder.permission.lock().unwrap() = Permission::Prompt;
+        assert_eq!(notify().status, 200);
+        assert_eq!(*recorder.permission.lock().unwrap(), Permission::Granted);
+        assert_eq!(recorder.shown.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_platform_failure_is_a_500_with_its_message() {
+        struct Failing;
+        impl Backend for Failing {
+            fn status(&self, done: crate::notify::StatusDone) {
+                done(Status::unsupported("unavailable"));
+            }
+            fn request_permission(&self, done: crate::notify::StatusDone) {
+                done(Status::unsupported("unavailable"));
+            }
+            fn show(&self, _: Notification, done: crate::notify::NotifyDone) {
+                done(Err(NotifyError::Failed("the daemon said no".into())));
+            }
+        }
+        let (b, _, _) = bridge();
+        let b = b.with_notifications(Arc::new(Notifications::new(vec![], false, |call| {
+            dispatch(&Failing, call)
+        })));
+        let r = call(&b, "POST", "/_native/notify", &[], r#"{"title":"T"}"#);
+        assert_eq!(r.status, 500);
+        assert_eq!(json(&r)["error"], "notify_failed");
+        assert_eq!(json(&r)["detail"], "the daemon said no");
+    }
+
+    #[test]
+    fn notify_is_rate_limited() {
+        let (b, _, recorder) = notifying();
+        for _ in 0..30 {
+            assert_eq!(
+                call(&b, "POST", "/_native/notify", &[], r#"{"title":"T"}"#).status,
+                200
+            );
+        }
+        let r = call(&b, "POST", "/_native/notify", &[], r#"{"title":"T"}"#);
+        assert_eq!(r.status, 429);
+        assert_eq!(json(&r)["error"], "too_many_notifications");
+        assert_eq!(recorder.shown.lock().unwrap().len(), 30);
+    }
+
+    #[test]
+    fn status_and_permission() {
+        let (b, _, recorder) = notifying();
+        let r = call(&b, "GET", "/_native/notifications", &[], "");
+        assert_eq!(r.status, 200);
+        assert_eq!(
+            json(&r),
+            serde_json::json!({"supported": true, "permission": "granted", "reason": null, "clicks": true})
+        );
+        *recorder.permission.lock().unwrap() = Permission::Prompt;
+        assert_eq!(
+            json(&call(&b, "GET", "/_native/notifications", &[], ""))["permission"],
+            "prompt",
+            "asking never prompts"
+        );
+        let r = call(&b, "POST", "/_native/notifications/permission", &[], "");
+        assert_eq!(json(&r)["permission"], "granted");
+        *recorder.permission.lock().unwrap() = Permission::Unsupported;
+        assert_eq!(
+            json(&call(&b, "GET", "/_native/notifications", &[], "")),
+            serde_json::json!({"supported": false, "permission": "unsupported", "reason": "unavailable", "clicks": false})
         );
     }
 

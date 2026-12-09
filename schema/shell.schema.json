@@ -156,6 +156,11 @@
                     "type": "boolean",
                     "default": true
                 },
+                "backgroundThrottling": {
+                    "description": "false keeps the page's timers running while the window is hidden, minimised or covered: macOS lets the webview neither suspend nor throttle the page, Windows turns off Chromium's background timer throttling. Linux has nothing to turn off. true leaves each webview's own policy (macOS suspends a hidden page).",
+                    "type": "boolean",
+                    "default": true
+                },
                 "dmabufRenderer": {
                     "description": "Linux: WebKitGTK's DMA-BUF renderer. \"auto\" turns it off when NVIDIA's driver is loaded, where it can leave the window blank; \"on\" and \"off\" force it. The user's own WEBKIT_DISABLE_DMABUF_RENDERER always wins.",
                     "enum": ["auto", "on", "off"],
@@ -203,6 +208,18 @@
                             "enum": ["about", "blob", "data", "file", "ftp", "http", "https", "javascript", "mailto", "resource", "view-source", "ws", "wss"]
                         }
                     }
+                }
+            }
+        },
+        "notifications": {
+            "description": "Opt in to system notifications (GrafidaShell.notify()). Absent: the notification endpoints are 404 and the shell registers nothing with the system.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "sound": {
+                    "description": "Whether a notification plays the system's default sound.",
+                    "type": "boolean",
+                    "default": true
                 }
             }
         },

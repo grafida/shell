@@ -46,7 +46,7 @@ use crate::{
     http::{Request, Response},
     log::Log,
     manifest::{Manifest, MenuPreset, Theme},
-    navigation,
+    navigation, notify,
     supervisor::{self, Notice, Supervisor},
 };
 
@@ -63,6 +63,8 @@ pub enum UserEvent {
     SetTheme(Theme),
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
+    /// A notification call for the UI-thread backend (`notify`).
+    Notify(notify::Call),
     About,
     /// A second launch, a deep link or a Dock click: bring the window forward, and give the page
     /// the URL, if any.
@@ -194,6 +196,28 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
     .with_frame_guard(manifest.webview.frame_guard);
     let bridge = match &deep_links {
         Some(links) => bridge.with_open_urls(links.queue.clone()),
+        None => bridge,
+    };
+    // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
+    let notify_backend: Option<Box<dyn notify::Backend>> = manifest
+        .notifications
+        .as_ref()
+        .map(|_| Box::new(notify::Unsupported("unavailable")) as Box<dyn notify::Backend>);
+    let bridge = match &manifest.notifications {
+        Some(n) => {
+            let schemes = deep_links
+                .as_ref()
+                .map(|l| l.schemes.clone())
+                .unwrap_or_default();
+            let post = Mutex::new(proxy.clone());
+            bridge.with_notifications(Arc::new(notify::Notifications::new(
+                schemes,
+                n.sound,
+                move |call| {
+                    let _ = post.lock().unwrap().send_event(UserEvent::Notify(call));
+                },
+            )))
+        }
         None => bridge,
     };
     let scheme = Scheme::new(bridge, proxy.clone(), log.clone());
@@ -425,6 +449,11 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 dialog::answer(&window, &picks, request)
             }
             Event::UserEvent(UserEvent::ReadClipboard(done)) => done(read_clipboard()),
+            Event::UserEvent(UserEvent::Notify(call)) => {
+                if let Some(backend) = &notify_backend {
+                    notify::dispatch(&**backend, call);
+                }
+            }
             Event::UserEvent(UserEvent::About) => {
                 // The page shows its own About; the shell has no panel of its own.
                 evaluate(

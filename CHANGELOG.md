@@ -1,3 +1,9 @@
+shell 0.5.0
+================================================================================
++ Manifest `notifications`: `POST /_native/notify` shows a system notification on macOS, Linux and Windows
++ `GET /_native/notifications` and `POST /_native/notifications/permission`: whether notifications work, and the prompt
++ Manifest `webview.backgroundThrottling`: `false` keeps the page's timers running while the window is hidden
+
 shell 0.4.3
 ================================================================================
 + Manifest `deepLinks`: the app opens from `myapp://…` links, and a second launch focuses the running app instead

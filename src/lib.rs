@@ -22,6 +22,7 @@ pub mod manifest;
 pub mod menu;
 pub mod native;
 pub mod navigation;
+pub mod notify;
 pub mod protocol;
 pub mod spawn;
 pub mod supervisor;

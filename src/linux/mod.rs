@@ -42,6 +42,7 @@ use crate::{
     log::Log,
     manifest::Theme,
     navigation::{self, Decision},
+    notify,
     supervisor::{self, Notice, Supervisor},
 };
 
@@ -54,6 +55,8 @@ pub enum UserEvent {
     SetTheme(Theme),
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
+    /// A notification call for the UI-thread backend (`notify`).
+    Notify(notify::Call),
     /// A second launch, or a deep link: bring the window forward, and give the page the URL.
     Open(Option<String>),
     Quit,
@@ -218,6 +221,28 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
     .with_frame_guard(manifest.webview.frame_guard);
     let bridge = match &deep_links {
         Some(links) => bridge.with_open_urls(links.queue.clone()),
+        None => bridge,
+    };
+    // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
+    let notify_backend: Option<Box<dyn notify::Backend>> = manifest
+        .notifications
+        .as_ref()
+        .map(|_| Box::new(notify::Unsupported("unavailable")) as Box<dyn notify::Backend>);
+    let bridge = match &manifest.notifications {
+        Some(n) => {
+            let schemes = deep_links
+                .as_ref()
+                .map(|l| l.schemes.clone())
+                .unwrap_or_default();
+            let post = Mutex::new(proxy.clone());
+            bridge.with_notifications(Arc::new(notify::Notifications::new(
+                schemes,
+                n.sound,
+                move |call| {
+                    let _ = post.lock().unwrap().send_event(UserEvent::Notify(call));
+                },
+            )))
+        }
         None => bridge,
     };
     let respond_proxy = Mutex::new(proxy.clone());
@@ -390,6 +415,11 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 // and no prompt, because the window asking is the focused one.
                 gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD)
                     .request_text(move |_, text| done(text.map(str::to_owned)));
+            }
+            Event::UserEvent(UserEvent::Notify(call)) => {
+                if let Some(backend) = &notify_backend {
+                    notify::dispatch(&**backend, call);
+                }
             }
             Event::UserEvent(UserEvent::Open(url)) => {
                 // Under Wayland (GNOME in particular) focus-stealing prevention may let the
