@@ -415,6 +415,29 @@ mod tests {
         n.prepare(&v)
     }
 
+    /// The status is asked of the backend on every call: a change made in the system's settings
+    /// shows on the next `notificationStatus()`, with no `notify()` in between.
+    #[test]
+    fn every_status_call_asks_the_backend() {
+        let recorder = std::sync::Arc::new(Recorder::default());
+        let ask = |recorder: &std::sync::Arc<Recorder>| {
+            let answer = std::sync::Arc::new(Mutex::new(None));
+            let slot = answer.clone();
+            dispatch(
+                recorder,
+                Call::Status(Box::new(move |s| {
+                    *slot.lock().unwrap() = Some(s.permission)
+                })),
+            );
+            answer.lock().unwrap().take()
+        };
+        assert_eq!(ask(&recorder), Some(Permission::Granted));
+        *recorder.permission.lock().unwrap() = Permission::Denied;
+        assert_eq!(ask(&recorder), Some(Permission::Denied));
+        *recorder.permission.lock().unwrap() = Permission::Granted;
+        assert_eq!(ask(&recorder), Some(Permission::Granted));
+    }
+
     #[test]
     fn titles_are_one_line_of_plain_text() {
         assert_eq!(clean_title("A\nB\tC").as_deref(), Some("A B C"));

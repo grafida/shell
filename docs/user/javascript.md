@@ -212,6 +212,13 @@ if (status.supported) {
     is not running from an `.app`: this includes a `--dev` run), `no_service` (Linux: no session bus, or nothing
     answers `org.freedesktop.Notifications`: a bare window manager needs a daemon such as dunst or mako),
     `unavailable` (Windows, or any other platform failure), or the code of a `ShellError`.
+* `notificationStatus()` asks the system every time (nothing is cached), but **nothing tells your page when the user
+  changes the setting** in System Settings or Windows' Settings: the system has no event for it. Call it again when
+  the window gets focus, which is when the user comes back from there:
+  ```js
+  addEventListener('focus', refresh);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  ```
 * `requestNotificationPermission()` shows the system prompt where there is one (macOS) and the user has not answered
   yet; elsewhere it answers what `notificationStatus()` would. `notify()` also asks first on macOS if the permission is
   not determined yet, and then waits for the user.
