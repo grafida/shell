@@ -4,6 +4,7 @@ shell 0.5.0
 + Clicking a notification brings the app forward and hands its deep link to the page (`GrafidaShell.onOpenUrl()`)
 + `GET /_native/notifications` and `POST /_native/notifications/permission`: whether notifications work, and the prompt
 + Manifest `webview.backgroundThrottling`: `false` keeps the page's timers running while the window is hidden
++ Windows: with `deepLinks`, `POST /_native/open-urls` exists and delivers notification clicks
 
 shell 0.4.3
 ================================================================================

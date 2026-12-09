@@ -13,6 +13,7 @@ mod alert;
 #[cfg(all(feature = "automation", debug_assertions))]
 mod automation;
 pub mod environment;
+mod notify;
 mod scheme;
 
 use std::{
@@ -34,9 +35,9 @@ use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, ContextMenuRequestedEventHandler,
     CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DownloadStartingEventHandler, Microsoft::Web::WebView2::Win32::*,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
-    take_pwstr,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
+    Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, ProcessFailedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::{
@@ -64,7 +65,6 @@ use crate::{
     log::Log,
     manifest::Theme,
     navigation::{self, Decision},
-    notify,
     supervisor::{self, Notice, Supervisor},
 };
 
@@ -83,6 +83,9 @@ const RUNTIME_URL: &str = "https://developer.microsoft.com/microsoft-edge/webvie
 /// app's own scheme.
 const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
+/// Added to [`BROWSER_ARGUMENTS`] when the manifest's `webview.backgroundThrottling` is `false`.
+const UNTHROTTLED_ARGUMENTS: &str = " --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
 pub enum UserEvent {
     Scheme(SchemeEvent),
     Worker(Notice),
@@ -91,7 +94,10 @@ pub enum UserEvent {
     Dialog(DialogRequest),
     ReadClipboard(ClipboardDone),
     /// A notification call for the UI-thread backend (`notify`).
-    Notify(notify::Call),
+    Notify(crate::notify::Call),
+    /// A notification was clicked: bring the window forward, and give the page the URL (checked
+    /// again against the app's schemes), if the app has deep links.
+    Open(Option<String>),
     /// The WebView2 environment or controller completion handler has stored its result in
     /// [`CREATED`] (COM objects are not `Send`, so they cannot travel in the event).
     Created,
@@ -273,7 +279,19 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         .unwrap_or_else(std::env::temp_dir)
         .join(manifest.data_dir())
         .join("WebView2");
-    if let Err(e) = create_environment(&manifest.scheme, &origin, &data_dir, proxy.clone()) {
+    if !manifest.webview.background_throttling {
+        log.line(
+            "shell",
+            "background throttling off: Chromium's timer throttling and renderer backgrounding switches",
+        );
+    }
+    if let Err(e) = create_environment(
+        &manifest.scheme,
+        &origin,
+        &data_dir,
+        manifest.webview.background_throttling,
+        proxy.clone(),
+    ) {
         alert(
             &manifest.title,
             "The WebView2 environment could not be created.",
@@ -295,19 +313,32 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
     )
     .with_frame_guard(manifest.webview.frame_guard);
     // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
-    let notify_backend: Option<Box<dyn notify::Backend>> = manifest
-        .notifications
-        .as_ref()
-        .map(|_| Box::new(notify::Unsupported("unavailable")) as Box<dyn notify::Backend>);
+    let deep_links = launch.deep_links.clone();
+    let notify_backend: Option<Box<dyn crate::notify::Backend>> =
+        manifest.notifications.as_ref().map(|_| {
+            let clicked = {
+                let post = Mutex::new(proxy.clone());
+                let links = deep_links.clone();
+                move |url: Option<String>| {
+                    let url = crate::notify::click_url(url, links.as_ref());
+                    let _ = post.lock().unwrap().send_event(UserEvent::Open(url));
+                }
+            };
+            Box::new(notify::Toasts::new(
+                &manifest.id,
+                &manifest.title,
+                log.clone(),
+                clicked,
+            )) as Box<dyn crate::notify::Backend>
+        });
     let bridge = match &manifest.notifications {
         Some(n) => {
-            let schemes = launch
-                .deep_links
+            let schemes = deep_links
                 .as_ref()
                 .map(|l| l.schemes.clone())
                 .unwrap_or_default();
             let post = Mutex::new(proxy.clone());
-            bridge.with_notifications(Arc::new(notify::Notifications::new(
+            bridge.with_notifications(Arc::new(crate::notify::Notifications::new(
                 schemes,
                 n.sound,
                 move |call| {
@@ -315,6 +346,12 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 },
             )))
         }
+        None => bridge,
+    };
+    // With `deepLinks` the page can collect the URLs of notification clicks. (There is still no
+    // scheme registration and no single instance on Windows.)
+    let bridge = match &deep_links {
+        Some(links) => bridge.with_open_urls(links.queue.clone()),
         None => bridge,
     };
     let bridge = Some(bridge);
@@ -523,9 +560,29 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
                 dialog::answer(&window, &picks, request)
             }
             Event::UserEvent(UserEvent::ReadClipboard(done)) => done(read_clipboard(hwnd)),
+            Event::UserEvent(UserEvent::Open(url)) => {
+                // Windows may refuse to give the app the foreground from a toast click and only
+                // flash its taskbar button: that is Windows' decision.
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                if let (Some(links), Some(url)) = (&deep_links, url) {
+                    log.line("shell", "deep link received");
+                    links.queue.push(url.clone());
+                    if let Some(webview) = &webview {
+                        // SAFETY: COM call on the UI thread.
+                        let _ = unsafe {
+                            webview.ExecuteScript(
+                                &HSTRING::from(crate::deeplink::dispatch_script(&url)),
+                                &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
+                            )
+                        };
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::Notify(call)) => {
                 if let Some(backend) = &notify_backend {
-                    notify::dispatch(&**backend, call);
+                    crate::notify::dispatch(&**backend, call);
                 }
             }
             #[cfg(all(feature = "automation", debug_assertions))]
@@ -562,6 +619,7 @@ fn create_environment(
     scheme: &str,
     origin: &str,
     data_dir: &Path,
+    background_throttling: bool,
     proxy: EventLoopProxy<UserEvent>,
 ) -> windows::core::Result<()> {
     let options = CoreWebView2EnvironmentOptions::default();
@@ -573,7 +631,14 @@ fn create_environment(
         registration.set_has_authority_component(true);
         registration.set_allowed_origins(vec![origin.to_string()]);
         options.set_scheme_registrations(vec![Some(registration.into())]);
-        options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_string());
+        // `webview.backgroundThrottling: false` keeps the page's timers running while the window is
+        // hidden or minimised: Chromium's own switches (`fit()` still hides the webview).
+        let arguments = if background_throttling {
+            BROWSER_ARGUMENTS.to_string()
+        } else {
+            format!("{BROWSER_ARGUMENTS}{UNTHROTTLED_ARGUMENTS}")
+        };
+        options.set_additional_browser_arguments(arguments);
         // Debug builds: SHELL_WINDOWS_LANGUAGE=none passes no language, any other value that one.
         let language = match std::env::var("SHELL_WINDOWS_LANGUAGE") {
             Ok(v) if cfg!(debug_assertions) && v == "none" => None,

@@ -230,6 +230,12 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         Some(links) => bridge.with_open_urls(links.queue.clone()),
         None => bridge,
     };
+    if !manifest.webview.background_throttling {
+        log.line(
+            "shell",
+            "background throttling: nothing to change on WebKitGTK",
+        );
+    }
     // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
     let notify_backend: Option<Box<dyn crate::notify::Backend>> =
         manifest.notifications.as_ref().map(|_| {
