@@ -205,17 +205,30 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
     // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
     // The delegate must be in place before the event loop runs: a click that relaunches the app
     // is delivered right after launch.
+    // What a click does, on the real backend and in the automation channel alike.
+    let clicked: Arc<dyn Fn(Option<String>) + Send + Sync> = {
+        let post = Mutex::new(proxy.clone());
+        let links = deep_links.clone();
+        Arc::new(move |url: Option<String>| {
+            let url = crate::notify::click_url(url, links.as_ref());
+            let _ = post.lock().unwrap().send_event(UserEvent::Open(url));
+        })
+    };
+    // The automation channel swaps the system for a recorder, unless SHELL_NOTIFICATIONS=system.
+    #[cfg(all(feature = "automation", debug_assertions))]
+    let recorder: Option<Arc<crate::notify::Recorder>> = (launch.automation
+        && manifest.notifications.is_some()
+        && std::env::var("SHELL_NOTIFICATIONS").as_deref() != Ok("system"))
+    .then(Arc::default);
     let notify_backend: Option<Box<dyn crate::notify::Backend>> =
         manifest.notifications.as_ref().map(|_| {
-            let clicked = {
-                let post = Mutex::new(proxy.clone());
-                let links = deep_links.clone();
-                move |url: Option<String>| {
-                    let url = crate::notify::click_url(url, links.as_ref());
-                    let _ = post.lock().unwrap().send_event(UserEvent::Open(url));
-                }
-            };
-            match notify::Center::new(mtm, clicked) {
+            #[cfg(all(feature = "automation", debug_assertions))]
+            if let Some(recorder) = &recorder {
+                log.line("shell", "notifications: recorder (automation)");
+                return Box::new(recorder.clone()) as Box<dyn crate::notify::Backend>;
+            }
+            let clicked = clicked.clone();
+            match notify::Center::new(mtm, move |url| clicked(url)) {
                 Some(center) => {
                     log.line("shell", "notifications: UNUserNotificationCenter");
                     Box::new(center) as Box<dyn crate::notify::Backend>
@@ -504,7 +517,11 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             }
             #[cfg(all(feature = "automation", debug_assertions))]
             Event::UserEvent(UserEvent::Automation(command)) => {
-                automation(&webview, &picks, &scheme, &log, command);
+                if let Some(command) =
+                    crate::automation::shared(command, recorder.as_ref(), &window, &*clicked)
+                {
+                    automation(&webview, &picks, &scheme, &log, command);
+                }
             }
             // LaunchServices hands a URL of a registered scheme to the one running instance (or
             // starts it with it, and the event comes before the worker is ready: the queue holds

@@ -237,19 +237,34 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
         );
     }
     // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
+    // What a click does, on the real backend and in the automation channel alike: the url, and
+    // the server's activation token.
+    let clicked: Arc<dyn Fn(Option<String>, Option<String>) + Send + Sync> = {
+        let post = Mutex::new(proxy.clone());
+        let links = deep_links.clone();
+        Arc::new(move |url: Option<String>, token: Option<String>| {
+            let url = crate::notify::click_url(url, links.as_ref());
+            let _ = post
+                .lock()
+                .unwrap()
+                .send_event(UserEvent::NotificationClicked { url, token });
+        })
+    };
+    // The automation channel swaps the system for a recorder, unless SHELL_NOTIFICATIONS=system.
+    #[cfg(all(feature = "automation", debug_assertions))]
+    let recorder: Option<Arc<crate::notify::Recorder>> = (launch.automation
+        && manifest.notifications.is_some()
+        && std::env::var("SHELL_NOTIFICATIONS").as_deref() != Ok("system"))
+    .then(Arc::default);
     let notify_backend: Option<Box<dyn crate::notify::Backend>> =
         manifest.notifications.as_ref().map(|_| {
-            let clicked = {
-                let post = Mutex::new(proxy.clone());
-                let links = deep_links.clone();
-                move |url: Option<String>, token: Option<String>| {
-                    let url = crate::notify::click_url(url, links.as_ref());
-                    let _ = post
-                        .lock()
-                        .unwrap()
-                        .send_event(UserEvent::NotificationClicked { url, token });
-                }
-            };
+            #[cfg(all(feature = "automation", debug_assertions))]
+            if let Some(recorder) = &recorder {
+                log.line("shell", "notifications: recorder (automation)");
+                return Box::new(recorder.clone()) as Box<dyn crate::notify::Backend>;
+            }
+            let clicked = clicked.clone();
+            let clicked = move |url, token| clicked(url, token);
             log.line(
                 "shell",
                 "notifications: org.freedesktop.Notifications (gio)",
@@ -436,7 +451,12 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             }
             #[cfg(all(feature = "automation", debug_assertions))]
             Event::UserEvent(UserEvent::Automation(command)) => {
-                automation(&webview, &picks, &scheme, &log, command);
+                let click = |url| clicked(url, None);
+                if let Some(command) =
+                    crate::automation::shared(command, recorder.as_ref(), &window, &click)
+                {
+                    automation(&webview, &picks, &scheme, &log, command);
+                }
             }
             Event::UserEvent(UserEvent::ReadClipboard(done)) => {
                 // GTK's own clipboard, read asynchronously on the UI thread: no wl-paste/xclip,

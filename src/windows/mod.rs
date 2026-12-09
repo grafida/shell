@@ -314,16 +314,30 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
     .with_frame_guard(manifest.webview.frame_guard);
     // ── Notifications (the manifest's `notifications`) ──────────────────────────────────────
     let deep_links = launch.deep_links.clone();
+    // What a click does, on the real backend and in the automation channel alike.
+    let clicked: Arc<dyn Fn(Option<String>) + Send + Sync> = {
+        let post = Mutex::new(proxy.clone());
+        let links = deep_links.clone();
+        Arc::new(move |url: Option<String>| {
+            let url = crate::notify::click_url(url, links.as_ref());
+            let _ = post.lock().unwrap().send_event(UserEvent::Open(url));
+        })
+    };
+    // The automation channel swaps the system for a recorder, unless SHELL_NOTIFICATIONS=system.
+    #[cfg(all(feature = "automation", debug_assertions))]
+    let recorder: Option<Arc<crate::notify::Recorder>> = (launch.automation
+        && manifest.notifications.is_some()
+        && std::env::var("SHELL_NOTIFICATIONS").as_deref() != Ok("system"))
+    .then(Arc::default);
     let notify_backend: Option<Box<dyn crate::notify::Backend>> =
         manifest.notifications.as_ref().map(|_| {
-            let clicked = {
-                let post = Mutex::new(proxy.clone());
-                let links = deep_links.clone();
-                move |url: Option<String>| {
-                    let url = crate::notify::click_url(url, links.as_ref());
-                    let _ = post.lock().unwrap().send_event(UserEvent::Open(url));
-                }
-            };
+            #[cfg(all(feature = "automation", debug_assertions))]
+            if let Some(recorder) = &recorder {
+                log.line("shell", "notifications: recorder (automation)");
+                return Box::new(recorder.clone()) as Box<dyn crate::notify::Backend>;
+            }
+            let clicked = clicked.clone();
+            let clicked = move |url| clicked(url);
             Box::new(notify::Toasts::new(
                 &manifest.id,
                 &manifest.title,
@@ -587,7 +601,11 @@ pub fn run(launch: Launch, log: Arc<Log>) -> i32 {
             }
             #[cfg(all(feature = "automation", debug_assertions))]
             Event::UserEvent(UserEvent::Automation(command)) => {
-                automation::run(webview.as_ref(), hwnd, &picks, command)
+                if let Some(command) =
+                    crate::automation::shared(command, recorder.as_ref(), &window, &*clicked)
+                {
+                    automation::run(webview.as_ref(), hwnd, &picks, command)
+                }
             }
             Event::UserEvent(UserEvent::Quit) => stop(control_flow, exit, &controller),
             _ => {}

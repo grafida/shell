@@ -25,6 +25,19 @@
 //! {"token":"…","cmd":"key","key":"v","modifiers":["cmd"]}     → {"ok":true}  (macOS: a queued key press)
 //! ```
 //!
+//! Notifications and the window's state (every platform; the notification commands need the
+//! manifest's `notifications` and the recorder, i.e. not `SHELL_NOTIFICATIONS=system`):
+//!
+//! ```text
+//! {"token":"…","cmd":"notified"}                                   → {"ok":true,"result":[{id,title,body,url,sound}]}
+//! {"token":"…","cmd":"notification-click","id":"…"}                → {"ok":true}  (the path a real click takes)
+//! {"token":"…","cmd":"notification-permission","value":"prompt"}   → {"ok":true}  (granted|denied|prompt|unsupported)
+//! {"token":"…","cmd":"window-state","state":"minimised"}           → {"ok":true}  (minimised|hidden|normal)
+//! ```
+//!
+//! The notification commands answer `{"ok":false,"error":"no recorder"}` when the real backend is
+//! in use (`SHELL_NOTIFICATIONS=system`) or the manifest has no `notifications`.
+//!
 //! Windows adds real input through `SendInput`, into the window brought to the foreground:
 //!
 //! ```text
@@ -54,16 +67,131 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    sync::mpsc::{self, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Sender},
+    },
     time::Duration,
 };
 
 use serde_json::{Value, json};
 
+use crate::notify::{Permission, Recorder};
+
 /// A command for the UI thread, with the channel its JSON answer goes back on.
 pub struct Command {
     pub request: Value,
     pub reply: Sender<Value>,
+}
+
+/// What a notification command wants done.
+#[derive(Debug, PartialEq)]
+pub enum NotificationReply {
+    /// Answer with this.
+    Answer(Value),
+    /// Make this notification's click happen (its url), then answer `{"ok":true}`.
+    Click(Option<String>),
+}
+
+/// The notification commands (`notified`, `notification-click`, `notification-permission`) against
+/// the recorder; `None` when `request` is not one of them.
+pub fn notification_reply(
+    recorder: Option<&Arc<Recorder>>,
+    request: &Value,
+) -> Option<NotificationReply> {
+    let cmd = request.get("cmd").and_then(Value::as_str)?;
+    if !matches!(
+        cmd,
+        "notified" | "notification-click" | "notification-permission"
+    ) {
+        return None;
+    }
+    let Some(recorder) = recorder else {
+        return Some(NotificationReply::Answer(
+            json!({"ok": false, "error": "no recorder"}),
+        ));
+    };
+    let fail = |e: &str| Some(NotificationReply::Answer(json!({"ok": false, "error": e})));
+    match cmd {
+        "notified" => {
+            let shown: Vec<Value> = recorder
+                .shown
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|n| {
+                    json!({"id": n.id, "title": n.title, "body": n.body, "url": n.url, "sound": n.sound})
+                })
+                .collect();
+            Some(NotificationReply::Answer(
+                json!({"ok": true, "result": shown}),
+            ))
+        }
+        "notification-click" => {
+            let id = request.get("id").and_then(Value::as_str).unwrap_or("");
+            match recorder.shown.lock().unwrap().iter().find(|n| n.id == id) {
+                Some(n) => Some(NotificationReply::Click(n.url.clone())),
+                None => fail("unknown notification"),
+            }
+        }
+        _ => {
+            let permission = match request.get("value").and_then(Value::as_str) {
+                Some("granted") => Permission::Granted,
+                Some("denied") => Permission::Denied,
+                Some("prompt") => Permission::Prompt,
+                Some("unsupported") => Permission::Unsupported,
+                _ => return fail("value is granted, denied, prompt or unsupported"),
+            };
+            *recorder.permission.lock().unwrap() = permission;
+            Some(NotificationReply::Answer(json!({"ok": true})))
+        }
+    }
+}
+
+/// `window-state`: minimise, hide or restore the window; `None` when `request` is not that command.
+pub fn window_state(window: &tao::window::Window, request: &Value) -> Option<Value> {
+    if request.get("cmd").and_then(Value::as_str) != Some("window-state") {
+        return None;
+    }
+    match request.get("state").and_then(Value::as_str) {
+        Some("minimised") => window.set_minimized(true),
+        Some("hidden") => window.set_visible(false),
+        Some("normal") => {
+            window.set_minimized(false);
+            window.set_visible(true);
+            window.set_focus();
+        }
+        _ => {
+            return Some(json!({"ok": false, "error": "state is minimised, hidden or normal"}));
+        }
+    }
+    Some(json!({"ok": true}))
+}
+
+/// The commands every platform answers the same way: notifications and the window's state. Gives
+/// the command back when it is neither. `click` is what a real click does (it takes the url).
+pub fn shared(
+    command: Command,
+    recorder: Option<&Arc<Recorder>>,
+    window: &tao::window::Window,
+    click: &dyn Fn(Option<String>),
+) -> Option<Command> {
+    if let Some(reply) = notification_reply(recorder, &command.request) {
+        let answer = match reply {
+            NotificationReply::Answer(answer) => answer,
+            NotificationReply::Click(url) => {
+                click(url);
+                json!({"ok": true})
+            }
+        };
+        let _ = command.reply.send(answer);
+        return None;
+    }
+    if let Some(answer) = window_state(window, &command.request) {
+        let _ = command.reply.send(answer);
+        return None;
+    }
+    Some(command)
 }
 
 /// The open channel. Dropping it removes the runtime file — but the event loop ends the process
@@ -186,6 +314,69 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notify::Notification;
+
+    fn recorder_with_one() -> Arc<Recorder> {
+        let recorder = Arc::new(Recorder::default());
+        recorder.shown.lock().unwrap().push(Notification {
+            id: "0123456789abcdef".into(),
+            title: "T".into(),
+            body: "B".into(),
+            url: Some("testscheme://x".into()),
+            sound: true,
+        });
+        recorder
+    }
+
+    #[test]
+    fn the_notification_commands_work_on_the_recorder() {
+        let recorder = recorder_with_one();
+        let r = Some(&recorder);
+        assert_eq!(
+            notification_reply(r, &json!({"cmd": "notified"})),
+            Some(NotificationReply::Answer(json!({"ok": true, "result": [
+                {"id": "0123456789abcdef", "title": "T", "body": "B", "url": "testscheme://x", "sound": true}
+            ]})))
+        );
+        assert_eq!(
+            notification_reply(
+                r,
+                &json!({"cmd": "notification-click", "id": "0123456789abcdef"})
+            ),
+            Some(NotificationReply::Click(Some("testscheme://x".into())))
+        );
+        assert_eq!(
+            notification_reply(r, &json!({"cmd": "notification-click", "id": "nope"})),
+            Some(NotificationReply::Answer(
+                json!({"ok": false, "error": "unknown notification"})
+            ))
+        );
+        assert_eq!(
+            notification_reply(
+                r,
+                &json!({"cmd": "notification-permission", "value": "denied"})
+            ),
+            Some(NotificationReply::Answer(json!({"ok": true})))
+        );
+        assert_eq!(*recorder.permission.lock().unwrap(), Permission::Denied);
+        assert!(
+            notification_reply(r, &json!({"cmd": "notification-permission", "value": "x"}))
+                .is_some()
+        );
+        assert_eq!(notification_reply(r, &json!({"cmd": "eval"})), None);
+    }
+
+    #[test]
+    fn without_a_recorder_the_notification_commands_say_so() {
+        for cmd in ["notified", "notification-click", "notification-permission"] {
+            assert_eq!(
+                notification_reply(None, &json!({"cmd": cmd})),
+                Some(NotificationReply::Answer(
+                    json!({"ok": false, "error": "no recorder"})
+                ))
+            );
+        }
+    }
 
     /// A fresh, private scratch directory under the system temp dir, removed on drop.
     struct Scratch(PathBuf);

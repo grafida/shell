@@ -1,0 +1,12 @@
+{
+    "id": "test.shell.notifications",
+    "title": "Shell notifications test",
+    "scheme": "shell",
+    "window": {"width": 700, "height": 500},
+    "worker": {"binary": "unused"},
+    "dev": {"worker": ["python3", "-I", "../../workers/fake_worker.py", "echo"]},
+    "deepLinks": {"schemes": ["testscheme"]},
+    "notifications": {},
+    "webview": {"backgroundThrottling": false},
+    "logDir": "logs"
+}
