@@ -3,8 +3,9 @@
 import Foundation
 import UserNotifications
 
-/// Local notifications over `UNUserNotificationCenter`. Never asks for permission by itself: only `requestPermission` does, and the SPA calls it
-/// from a settings toggle. A tap brings the app forward (the system does that) and queues the notification's link like a deep link.
+/// Local notifications over `UNUserNotificationCenter`. `requestPermission` shows the system prompt; so does `show` when the user has not
+/// answered yet, as on macOS (the page then waits for the answer). A tap brings the app forward (the system does that) and queues the
+/// notification's link like a deep link.
 final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     enum Refusal: Error {
         case denied
@@ -35,35 +36,49 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Main thread. The permission is checked first and never requested here (the desktop shell asks on macOS; a prompt in the middle of a
-    /// background poll is the wrong place on a tablet): `notDetermined` is refused like `denied`.
+    /// Main thread. Granted: shown. Not answered yet: the system prompt first, then shown only if the user allowed it (the desktop shell's
+    /// macOS behaviour; the request waits for the answer). Denied: refused.
     func show(_ notification: NotificationRules.Prepared, completion: @escaping (Result<Void, Refusal>) -> Void) {
         center.getNotificationSettings { [weak self] settings in
             DispatchQueue.main.async {
                 guard let self else { return }
 
-                guard NotificationRules.permission(for: settings.authorizationStatus) == .granted else {
-                    completion(.failure(.denied))
+                switch NotificationRules.showStep(for: NotificationRules.permission(for: settings.authorizationStatus)) {
+                case .show:
+                    self.add(notification, completion: completion)
+                case .askFirst:
+                    self.requestPermission { [weak self] permission in
+                        guard let self else { return }
 
-                    return
-                }
-
-                let content = UNMutableNotificationContent()
-                content.title = notification.title
-                content.body = notification.body
-                content.sound = .default
-
-                if let url = notification.url {
-                    content.userInfo = ["url": url]
-                }
-
-                let request = UNNotificationRequest(identifier: notification.id, content: content, trigger: nil)
-
-                self.center.add(request) { error in
-                    DispatchQueue.main.async {
-                        completion(error.map { .failure(.failed($0.localizedDescription)) } ?? .success(()))
+                        if NotificationRules.showStep(for: permission) == .show {
+                            self.add(notification, completion: completion)
+                        } else {
+                            completion(.failure(.denied))
+                        }
                     }
+                case .refuse:
+                    completion(.failure(.denied))
                 }
+            }
+        }
+    }
+
+    /// Main thread: hands the notification to the system.
+    private func add(_ notification: NotificationRules.Prepared, completion: @escaping (Result<Void, Refusal>) -> Void) {
+        let content = UNMutableNotificationContent()
+        content.title = notification.title
+        content.body = notification.body
+        content.sound = .default
+
+        if let url = notification.url {
+            content.userInfo = ["url": url]
+        }
+
+        let request = UNNotificationRequest(identifier: notification.id, content: content, trigger: nil)
+
+        center.add(request) { error in
+            DispatchQueue.main.async {
+                completion(error.map { .failure(.failed($0.localizedDescription)) } ?? .success(()))
             }
         }
     }

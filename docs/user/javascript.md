@@ -201,7 +201,7 @@ if (status.supported) {
 
 * `notificationStatus()` and `requestNotificationPermission()` **never reject**, and `notificationStatus()` never shows a
   prompt. Both resolve to `{supported, permission, reason, clicks}`:
-  * `permission` is `granted`, `denied`, `prompt` (macOS, the user has not been asked yet) or `unsupported`. On Linux it
+  * `permission` is `granted`, `denied`, `prompt` (macOS and the experimental [iPadOS host](ios.md): the user has not been asked yet) or `unsupported`. On Linux it
     is `granted` whenever a notification server answers, and never `denied`: GNOME's per-app switch drops notifications
     silently, and the shell cannot see it;
     `supported` is `permission !== 'unsupported'`.
@@ -219,9 +219,9 @@ if (status.supported) {
   addEventListener('focus', refresh);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   ```
-* `requestNotificationPermission()` shows the system prompt where there is one (macOS) and the user has not answered
-  yet; elsewhere it answers what `notificationStatus()` would. `notify()` also asks first on macOS if the permission is
-  not determined yet, and then waits for the user.
+* `requestNotificationPermission()` shows the system prompt where there is one (macOS, and the experimental iPadOS
+  host) and the user has not answered yet; elsewhere it answers what `notificationStatus()` would. `notify()` also asks
+  first there if the permission is not determined yet, and then waits for the user.
 * `notify({title, body?, url?})` resolves to `{id}` (16 hex characters). The text is **plain text**: control characters
   become spaces, and the bidirectional embedding, override and isolate characters (U+202A to U+202E and U+2066 to U+2069)
   are removed (other format characters, such as the joiners in emoji, stay). A body keeps its line breaks, at most two
@@ -382,7 +382,7 @@ never cached, and does not reach your worker:
 | POST | `window/title` | `{title}` | `{"ok":true}` |
 | POST | `quit` | | `{"ok":true}` |
 | GET | `notifications` | | `{supported, permission, reason, clicks}`. Only when the manifest has `notifications`; otherwise `404 not_found`. |
-| POST | `notifications/permission` | | The same shape; shows the system prompt on macOS if the user has not been asked (and waits for the answer). Same `404` rule. |
+| POST | `notifications/permission` | | The same shape; shows the system prompt on macOS (and the experimental iPadOS host) if the user has not been asked (and waits for the answer). Same `404` rule. |
 | POST | `notify` | `{title, body?, url?}` | `{id}`, or an error from [the table](#notifications). Same `404` rule. |
 | POST | `open-urls` | | `{urls:[…]}`: the deep links not collected yet, oldest first, and the queue is emptied. Only when the manifest has `deepLinks`; otherwise `404 not_found`. |
 

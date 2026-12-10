@@ -32,6 +32,22 @@ enum NotificationRules {
         }
     }
 
+    /// What `POST /_native/notify` does for each permission, as the desktop shell's `notify.rs` does on macOS: show it, show the
+    /// system prompt first and then show it only if the user allowed it, or refuse (`notifications_denied`).
+    enum ShowStep: Equatable {
+        case show
+        case askFirst
+        case refuse
+    }
+
+    static func showStep(for permission: Permission) -> ShowStep {
+        switch permission {
+        case .granted: return .show
+        case .prompt: return .askFirst
+        case .denied, .unsupported: return .refuse
+        }
+    }
+
     /// The body of `GET /_native/notifications` and `POST /_native/notifications/permission`.
     static func statusJSON(_ permission: Permission) -> [String: Any] {
         let supported = permission != .unsupported

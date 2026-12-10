@@ -13,6 +13,13 @@ final class NotificationRulesTests: ConfiguredTestCase {
         XCTAssertEqual(NotificationRules.permission(for: .notDetermined), .prompt)
     }
 
+    func testNotifyAsksFirstWhenTheUserHasNotAnswered() {
+        XCTAssertEqual(NotificationRules.showStep(for: .granted), .show)
+        XCTAssertEqual(NotificationRules.showStep(for: .prompt), .askFirst)
+        XCTAssertEqual(NotificationRules.showStep(for: .denied), .refuse)
+        XCTAssertEqual(NotificationRules.showStep(for: .unsupported), .refuse)
+    }
+
     func testStatusJSONShapes() {
         let granted = NotificationRules.statusJSON(.granted)
         XCTAssertEqual(granted["supported"] as? Bool, true)
