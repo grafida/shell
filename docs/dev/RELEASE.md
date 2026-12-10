@@ -1,6 +1,7 @@
 # Releasing the shell
 
-A release is the tag `X.Y.Z` plus seven binaries, each with a `.sha256`:
+A release is the tag `X.Y.Z` plus seven binaries, each with a `.sha256`, and, when the experimental iPadOS host's PHP
+changes, its XCFramework (section 8):
 
 | Asset | Built |
 |---|---|
@@ -52,7 +53,8 @@ directory between builds (`grafida-shell-{cargo,target}-{aarch64,x86_64}`).
 
 1. **The changelog.** The top section of `CHANGELOG.md` is `shell X.Y.Z` and holds every change
    that ships (see the conventions in `AGENTS.md`).
-2. **The version.** Set `version = "X.Y.Z"` in both `Cargo.toml` and `launcher/Cargo.toml`, then
+2. **The version.** Set `version = "X.Y.Z"` in both `Cargo.toml` and `launcher/Cargo.toml`, and
+   `ShellConfiguration.shellVersion` to `"X.Y.Z-ios"` (`ios/Sources/GrafidaShellIOS/ShellManifest.swift`), then
    update the lock file for the workspace's own crates only:
 
    ```sh
@@ -92,15 +94,19 @@ directory between builds (`grafida-shell-{cargo,target}-{aarch64,x86_64}`).
 
    It refuses unless:
    - the tree is clean and `HEAD` is the tag;
-   - the tag equals both crates' versions;
+   - the tag equals both crates' versions, and the iOS host's with `-ios`;
    - origin has the same tag on the same commit;
    - `dist/X.Y.Z` was built from that clean commit, every asset matches its `.sha256`, and no asset
      contains the Mac's home directory;
    - the macOS assets pass `check-macos-binaries.sh` and are linked against SDK 15.5;
    - the Windows asset passes `check-windows-binaries.sh`;
-   - no release `X.Y.Z` exists yet.
+   - no release `X.Y.Z` exists yet;
+   - when `Package.swift` names this release's `GrafidaPHP.xcframework.zip`, `ios/Artifacts/` holds a zip with the
+     checksum `Package.swift` names, holding one `GrafidaPHP.xcframework` with its `LICENSES/NOTICE.txt` and no path
+     under the Mac's home directory (section 8).
 
-   It creates the release as a draft, uploads the fourteen files, publishes it, and prints its URL.
+   It creates the release as a draft, uploads the fourteen files (sixteen with the XCFramework), publishes it, and
+   prints its URL.
 6. **Check it.** Download the published files and compare them with their hashes:
 
    ```sh
@@ -187,3 +193,23 @@ scripts/release/local-release.sh build --refresh-image                # rebuild 
   test the macOS guests (`docs/dev/macos-test-vms.md`) before releasing with it.
 - **The glibc floor** (2.35) and the Linux runtime packages are in `check-linux-binaries.sh` and
   `linux-build.Dockerfile`, which must stay on Ubuntu 22.04 (ADR 0001).
+
+## 8. The iPadOS host's XCFramework
+
+The experimental iPadOS host is a Swift package (the root `Package.swift`, sources in `ios/`) whose binary target,
+`GrafidaPHP`, is a release asset: `GrafidaPHP.xcframework.zip`, static PHP, OpenSSL, curl and the C bridge, with their
+licences in its `LICENSES/` folder. An app pins the package by exact version, and SwiftPM checks the zip against
+`phpArchiveChecksum` in the tagged `Package.swift`. So the zip is built, and its checksum committed, **before** the tag:
+
+1. Only when PHP, OpenSSL, curl, `ios/Bridge/` or `ios/scripts/build-php.sh` changed since the release whose asset
+   `phpArchiveURL` names. Otherwise leave `phpArchiveURL` and `phpArchiveChecksum` as they are: the release keeps
+   using the earlier asset, and `publish` uploads no XCFramework.
+2. `bash ios/scripts/build-php.sh --clean`. It builds in `/tmp/grafida-shell-ios-php`, never under the home directory,
+   and refuses an XCFramework that holds the home directory's path. It prints the zip's SHA-256.
+3. Prove that build: the package's tests from the root on a simulator (`xcodebuild test -scheme GrafidaShellIOS`), and
+   an app built and tested against the **extracted zip**, on a simulator and on an iPad.
+4. Set `phpArchiveURL` to `https://github.com/grafida/shell/releases/download/X.Y.Z/GrafidaPHP.xcframework.zip` and
+   `phpArchiveChecksum` to the printed SHA-256, in the version commit. From here on, never rebuild or re-zip: `ditto`
+   is not byte-reproducible, and `publish` refuses a zip whose checksum differs from the tagged one.
+5. After publishing, resolve the package from GitHub in an app (exact version `X.Y.Z`) and build it, so that Xcode
+   downloads the asset and checks it.

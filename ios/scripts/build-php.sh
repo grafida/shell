@@ -10,23 +10,32 @@
 #
 # Environment: GRAFIDA_PHP_DOWNLOADS names a directory to take the source tarballs from when they are present there
 # (they are still verified by SHA-256). Otherwise they are downloaded into ios/.build-php/downloads/.
+# GRAFIDA_PHP_BUILD_ROOT moves the build tree (default /tmp/grafida-shell-ios-php; see below).
+#
+# The build tree is outside the checkout on purpose: PHP records its install prefix and configure command, OpenSSL its
+# directories, and the compiler every __FILE__, so the build tree's path ends up inside the archives. Under the home
+# directory that path names the person who built it, and the XCFramework is a published release asset. The script
+# refuses to finish when the home directory appears anywhere in the XCFramework.
 #
 # The consumer's final link needs, besides the XCFramework: -lxml2 -lsqlite3 -lz -liconv -lresolv and
 # -framework CoreFoundation -framework Security. (The script prints this list when it finishes.)
 #
-# The XCFramework is built only when both slices exist. Per slice, under ios/.build-php/: prefix/<slice>/ (installed
-# libraries and headers), lib/<slice>/libGrafidaPHP.a (merged archive).
+# The XCFramework is built only when both slices exist. Per slice, under the build tree: prefix/<slice>/ (installed
+# libraries and headers), lib/<slice>/libGrafidaPHP.a (merged archive). The result is ios/Artifacts/GrafidaPHP.xcframework,
+# with the licences of PHP, OpenSSL and curl in its LICENSES/ folder, and ios/Artifacts/GrafidaPHP.xcframework.zip, the
+# release asset (docs/dev/RELEASE.md), whose SHA-256 is the checksum the root Package.swift names.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IOS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUILD_ROOT="$IOS_ROOT/.build-php"
-DOWNLOADS="$BUILD_ROOT/downloads"
+BUILD_ROOT="${GRAFIDA_PHP_BUILD_ROOT:-/tmp/grafida-shell-ios-php}"
+DOWNLOADS="$IOS_ROOT/.build-php/downloads"
 SRC_ROOT="$BUILD_ROOT/src"
 BRIDGE_DIR="$IOS_ROOT/Bridge"
 ARTIFACTS="$IOS_ROOT/Artifacts"
 XCFRAMEWORK="$ARTIFACTS/GrafidaPHP.xcframework"
+ZIP="$ARTIFACTS/GrafidaPHP.xcframework.zip"
 JOBS="$(sysctl -n hw.ncpu)"
 MIN_IOS="17.0"
 
@@ -66,6 +75,13 @@ if ((DO_CLEAN)); then
 	log "Cleaning $BUILD_ROOT (keeping downloads/)"
 	rm -rf "$SRC_ROOT" "$BUILD_ROOT/prefix" "$BUILD_ROOT/work" "$BUILD_ROOT/lib" "$ARTIFACTS"
 fi
+
+case "$BUILD_ROOT" in
+	"$HOME" | "$HOME"/*)
+		echo "The build tree must not be under the home directory ($BUILD_ROOT): its path is recorded in the archives." >&2
+		exit 2
+		;;
+esac
 
 mkdir -p "$DOWNLOADS" "$SRC_ROOT" "$BUILD_ROOT/prefix" "$BUILD_ROOT/work"
 
@@ -290,8 +306,47 @@ build_xcframework() {
 		-library "$BUILD_ROOT/lib/iphoneos/libGrafidaPHP.a" -headers "$hdrs" \
 		-library "$BUILD_ROOT/lib/iphonesimulator/libGrafidaPHP.a" -headers "$hdrs" \
 		-output "$XCFRAMEWORK"
+	add_licences
+	refuse_home
+	rm -f "$ZIP"
+	# One top-level item, GrafidaPHP.xcframework, as SwiftPM expects of a binary target's archive.
+	(cd "$ARTIFACTS" && ditto -c -k --sequesterRsrc --keepParent GrafidaPHP.xcframework "$ZIP")
 	echo "Built $XCFRAMEWORK"
+	echo "Built $ZIP"
+	echo "SHA-256 (the checksum in Package.swift): $(shasum -a 256 "$ZIP" | awk '{print $1}')"
 	echo "The consumer must link: -lxml2 -lsqlite3 -lz -liconv -lresolv -framework CoreFoundation -framework Security"
+}
+
+# The upstream licences, from the extracted sources, and a notice naming what the archive holds.
+add_licences() {
+	local dir="$XCFRAMEWORK/LICENSES" src="$BUILD_ROOT/work/iphoneos"
+	mkdir -p "$dir"
+	cp "$src/php-$PHP_VERSION/LICENSE" "$dir/PHP-LICENSE.txt"
+	cp "$src/php-$PHP_VERSION/README.REDIST.BINS" "$dir/PHP-README.REDIST.BINS.txt"
+	cp "$src/openssl-$OPENSSL_VERSION/LICENSE.txt" "$dir/OpenSSL-LICENSE.txt"
+	cp "$src/curl-$CURL_VERSION/COPYING" "$dir/curl-COPYING.txt"
+	cat >"$dir/NOTICE.txt" <<EOF
+GrafidaPHP.xcframework (grafida/shell, experimental iOS host) holds static libraries built from:
+
+- PHP $PHP_VERSION (embed SAPI): the PHP License 3.01, PHP-LICENSE.txt. The third-party libraries bundled in PHP's
+  sources, and their licences, are listed in PHP-README.REDIST.BINS.txt.
+- OpenSSL $OPENSSL_VERSION: the Apache License 2.0, OpenSSL-LICENSE.txt.
+- curl $CURL_VERSION: the curl licence, curl-COPYING.txt.
+- grafida/shell's C bridge (ios/Bridge): the MIT licence of grafida/shell.
+
+The sources, verified by SHA-256 before the build, are named in grafida/shell's ios/scripts/build-php.sh.
+EOF
+}
+
+# Refuses an XCFramework that holds the home directory (see the top of this file).
+refuse_home() {
+	local found
+	found="$(grep -rlF -- "$HOME" "$XCFRAMEWORK" || true)"
+	if [[ -n "$found" ]]; then
+		echo "The home directory appears in: $found" >&2
+		echo "Build with GRAFIDA_PHP_BUILD_ROOT outside it." >&2
+		exit 1
+	fi
 }
 
 verify_sources

@@ -1,12 +1,12 @@
 # The iPadOS host (experimental)
 
 > [!WARNING]
-> **Experimental.** The iPadOS host is not supported, it may change incompatibly or go away, and it is not part of
-> the release assets: you build it yourself. Use it to try your app on an iPad, not to ship one.
+> **Experimental.** The iPadOS host is not supported, and it may change incompatibly or go away. Use it to try your
+> app on an iPad, not to ship one.
 
 The shell's desktop builds run your PHP worker as a child process. iPadOS does not let an app start child processes,
-so the iPadOS host does something different: it is a **Swift package** (`ios/` in the shell's repository) that embeds a
-static PHP 8.4 in your app and runs the worker **inside the app's own process**, on a dedicated thread. The page is
+so the iPadOS host does something different: it is a **Swift package** (`Package.swift` at the root of the shell's
+repository, its sources in `ios/`) that embeds a static PHP 8.4 in your app and runs the worker **inside the app's own process**, on a dedicated thread. The page is
 shown in a `WKWebView` at `<scheme>://app`, exactly as on the desktop, and the page and the worker speak the same
 [wire protocol](../../protocol/v1.md), carried over in-process pipes instead of stdin and stdout.
 
@@ -39,15 +39,14 @@ and so on have no meaning on an iPad). Nothing about your app is hard-coded in t
 
 ## Building an app
 
-You need a Mac with Apple Silicon, Xcode, and the grafida/shell repository. The app's minimum is iPadOS 17.
+You need a Mac with Apple Silicon and Xcode. The app's minimum is iPadOS 17.
 
-1. **Build the XCFramework.** In the shell's repository run `bash ios/scripts/build-php.sh`. It downloads PHP,
-   OpenSSL and curl, checks each tarball's SHA-256, and cross-builds them for the device and the simulator into
-   `ios/Artifacts/GrafidaPHP.xcframework`. It takes a few minutes. `ios/scripts/smoke-xcframework.sh` runs the
-   simulator slice in a booted simulator to prove PHP starts.
-2. **Create an Xcode app project** of your own (iPad, UIKit lifecycle, no storyboard) and add the package as a
-   **local package** dependency, pointing at the shell's `ios/` folder. Link the product `GrafidaShellIOS`. Your
-   bundle identifier, display name and URL types live in your project, not in the shell.
+1. **Create an Xcode app project** of your own (iPad, UIKit lifecycle, no storyboard).
+2. **Add the package** `https://github.com/grafida/shell` with the rule **Exact Version** and a release of the shell
+   (0.6.0 or later), and link the product `GrafidaShellIOS`. Xcode downloads the package's PHP, the
+   `GrafidaPHP.xcframework.zip` of a release, and checks it against the checksum in the package's `Package.swift`. The
+   archive's `LICENSES` folder holds the licences of PHP, OpenSSL and curl, which your app redistributes. Your bundle
+   identifier, display name and URL types live in your project, not in the shell.
 3. **Write the app delegate.** The whole of it is:
 
    ```swift
@@ -72,6 +71,20 @@ You need a Mac with Apple Silicon, Xcode, and the grafida/shell repository. The 
 
 While the packager does not know iOS, staging the payload is your own script. Keep build products out of the source
 tree, and never commit your development team's identifier: pass it on the `xcodebuild` command line.
+
+### Working on the host itself
+
+To change the host, use a clone of the shell instead of a release. Build the XCFramework in it with
+`bash ios/scripts/build-php.sh`: it downloads PHP, OpenSSL and curl, checks each tarball's SHA-256, cross-builds them
+for the device and the simulator in `/tmp/grafida-shell-ios-php` (outside your home directory, whose path would
+otherwise end up in the archives), and writes `ios/Artifacts/GrafidaPHP.xcframework` and its zip. It takes a few
+minutes. `ios/scripts/smoke-xcframework.sh` runs the simulator slice in a booted simulator to prove PHP starts. When
+`ios/Artifacts/GrafidaPHP.xcframework` exists, `Package.swift` uses it instead of downloading a release's.
+
+Then let the clone stand in for the released package. A package that Xcode opens locally overrides a remote package of
+the same identity (`shell`, the last part of the repository's URL): add the clone to a workspace of your own beside
+your project, and build the workspace. Keep that workspace out of your repository, so that your project still pins the
+release.
 
 ## The PHP side
 
@@ -109,7 +122,8 @@ guard calls with `function_exists()`.
 
 ## Testing
 
-The package has its own tests (72 at the time of writing). Run them from the shell's `ios/` folder on a simulator:
+The package has its own tests (74 at the time of writing). Run them from the root of a clone of the shell, with the
+XCFramework built, on a simulator:
 
 ```sh
 xcodebuild test -scheme GrafidaShellIOS -destination "platform=iOS Simulator,id=<simulator udid>"

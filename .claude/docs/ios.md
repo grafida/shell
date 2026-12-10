@@ -1,7 +1,7 @@
 # iOS host notes (experimental)
 
-Read before touching `ios/`. The host is an experimental Swift package (`GrafidaShellIOS`) over a static
-`GrafidaPHP.xcframework`; user docs are `docs/user/ios.md`. Nothing app-specific may be hard-coded: the app's
+Read before touching `ios/` or the root `Package.swift`. The host is an experimental Swift package
+(`GrafidaShellIOS`) over a static `GrafidaPHP.xcframework`; user docs are `docs/user/ios.md`. Nothing app-specific may be hard-coded: the app's
 `shell.json` and Info.plist supply it.
 
 - **The embed SAPI has no `php://fd` and no `STDIN`/`STDOUT`/`STDERR` constants.** Why: `php_fopen_wrapper.c` allows
@@ -33,9 +33,19 @@ Read before touching `ios/`. The host is an experimental Swift package (`Grafida
   declared for macOS only, but iOS WebKit answers `setTabFocusesLinks:` at run time (iOS 27 simulator). Without it, Tab
   on a hardware keyboard skips links and buttons. How to apply: keep the `responds(to:)` guard; like `_frame`, revisit
   before any store distribution; the unit test fails if WebKit's default or the selector changes.
-- **`configure --prefix` bakes the build machine's absolute paths into `libGrafidaPHP.a`** (`PHP_PREFIX` and friends in
-  `build-defs.h`). Harmless for local builds. How to apply: before distributing anything, build with a neutral prefix
-  and `INSTALL_ROOT`.
+- **The manifest is at the repository root; the sources stay in `ios/`.** Why: SwiftPM finds a package from Git only
+  at the root. How to apply: target paths name `ios/…`; there is no `ios/Package.swift`; run `xcodebuild` and `swift`
+  from the root (`/.build/`, `/.swiftpm/` are gitignored there).
+- **GrafidaPHP is a release asset, pinned by checksum.** `Package.swift` names `phpArchiveURL` and
+  `phpArchiveChecksum`, and uses `ios/Artifacts/GrafidaPHP.xcframework` instead when it exists (a clone that built
+  it). Why: an app pins the package by exact version; the 46 MB archive cannot be in Git. How to apply: the zip whose
+  checksum is committed is the one published: never rebuild or re-zip it between computing the checksum and
+  `local-release.sh publish`, which refuses a mismatch. A release that does not change PHP or the bridge keeps the
+  earlier URL and checksum (docs/dev/RELEASE.md).
+- **The build tree is outside the home directory** (`/tmp/grafida-shell-ios-php`, `GRAFIDA_PHP_BUILD_ROOT`). Why: PHP
+  records its prefix and configure command, OpenSSL its directories and the compiler every `__FILE__`, and the
+  XCFramework is published. How to apply: `build-php.sh` refuses a build root under `$HOME` and an XCFramework that
+  holds `$HOME`; keep both checks.
 - **The Debug-only `--run-script` hook reads no manifest**, so it uses the package's default body limit (128 MiB), not
   the app's. Do not read limits from a run made through it.
 - **Worker log lines are `.private` outside Debug** (unified log), and the stderr echo is Debug-only. Why: lines can
@@ -43,4 +53,5 @@ Read before touching `ios/`. The host is an experimental Swift package (`Grafida
 - **`PHP_OS_FAMILY` is `Darwin`**, so apps must detect the host through the bridge functions.
 - **A backgrounded app is suspended within seconds**; page timers stop. A background path would need a native
   `BGAppRefreshTask`, not page JavaScript.
-- **Build products stay out of the tree** (`ios/Artifacts/`, `ios/.build-php/` are gitignored). Never commit a team id.
+- **Build products stay out of the tree** (`ios/Artifacts/`, `ios/.build-php/downloads/` are gitignored). Never commit a
+  team id.

@@ -14,9 +14,12 @@ __pycache__/
 /scripts/dev/macvm.conf
 # The pinned copy of the macOS 15.5 SDK
 /.sdk
-# Experimental iOS host: PHP build tree, the XCFramework, SwiftPM state
+# Experimental iOS host: PHP downloads, the XCFramework and its zip, SwiftPM state (the package is at the root)
 /ios/.build-php/
 /ios/Artifacts/
+/.build/
+/.swiftpm/
+/Package.resolved
 /ios/.build/
 /ios/.swiftpm/
 

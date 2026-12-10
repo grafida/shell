@@ -10,7 +10,8 @@
 #                                         (emulated, slow), macos (plus fmt and the protocol
 #                                         fixtures) or windows (tests compiled, not run)
 #   build [--refresh-image] [PLATFORM…]   build the assets into dist/LABEL/ (all platforms by default)
-#   publish TAG                           upload dist/TAG/ as the release TAG
+#   publish TAG                           upload dist/TAG/ as the release TAG, plus the iOS host's
+#                                         XCFramework when Package.swift names this release's asset
 #   macos-sdk DMG                         extract the macOS SDK the assets are linked against from
 #                                         Apple's "Command Line Tools for Xcode 16.4" disk image
 #
@@ -34,6 +35,8 @@
 #
 # Output: dist/LABEL/ holds the named assets and their .sha256 (what a release publishes),
 # BUILD-INFO (the commit), and debug-automation/PLATFORM/ (verification builds, never published).
+# The iOS host's XCFramework is not built here: ios/scripts/build-php.sh builds it, and its zip, before
+# the tag, because the tagged Package.swift carries the zip's checksum (docs/dev/RELEASE.md).
 #
 # Needs: Docker Desktop, Rosetta 2, rustup (rust-toolchain.toml), cargo-xwin, gh (publish only).
 
@@ -47,6 +50,8 @@ ASSETS=(grafida-shell-linux-x86_64 grafida-launcher-linux-x86_64
         grafida-shell-linux-aarch64 grafida-launcher-linux-aarch64
         grafida-shell-macos-arm64 grafida-shell-macos-x86_64
         grafida-shell-windows-x86_64.exe)
+# The iOS host's binary target (Package.swift's phpArchiveURL names it), built by ios/scripts/build-php.sh.
+PHP_ASSET=GrafidaPHP.xcframework.zip
 # The SDK every macOS release is linked against. MACOS_SDK/MACOS_SDK_VERSION may point a test build
 # at another one; publish accepts only this one, read from the binaries.
 RELEASE_MACOS_SDK=15.5
@@ -72,13 +77,32 @@ no_home_path() { # FILE: fail if this Mac's home directory is anywhere in it
     if grep -qaF "$HOME/" "$1"; then die "$1 embeds paths under $HOME"; fi
 }
 
-# The tag must equal both crates' versions.
+# The tag must equal both crates' versions, and the iOS host's (with -ios).
 check_versions() {
     local tag=$1 toml version
     for toml in Cargo.toml launcher/Cargo.toml; do
         version="$(crate_version "$toml")"
         [ "$version" = "$tag" ] || die "$toml says $version, the tag is $tag"
     done
+    version="$(sed -n 's/^ *static let shellVersion = "\(.*\)"$/\1/p' ios/Sources/GrafidaShellIOS/ShellManifest.swift)"
+    [ "$version" = "$tag-ios" ] || die "ShellConfiguration.shellVersion says $version, the tag is $tag (it must be $tag-ios)"
+}
+
+manifest_value() { # NAME: a `let NAME = "…"` of the root Package.swift
+    sed -n "s/^let $1 = \"\(.*\)\"\$/\1/p" Package.swift
+}
+
+# The XCFramework's zip: one top-level GrafidaPHP.xcframework (as SwiftPM expects), the licences, no home directory.
+check_php_zip() { # ZIP
+    local tmp top
+    tmp="$(mktemp -d)"
+    ditto -x -k "$1" "$tmp" || { rm -rf "$tmp"; die "$1 is not a zip"; }
+    top="$(ls -A "$tmp")"
+    [ "$top" = GrafidaPHP.xcframework ] || { rm -rf "$tmp"; die "$1 holds '$top', not one GrafidaPHP.xcframework"; }
+    [ -f "$tmp/GrafidaPHP.xcframework/Info.plist" ] && [ -f "$tmp/GrafidaPHP.xcframework/LICENSES/NOTICE.txt" ] \
+        || { rm -rf "$tmp"; die "$1 lacks the XCFramework's Info.plist or its LICENSES/NOTICE.txt"; }
+    if grep -rlaF "$HOME/" "$tmp" >/dev/null; then rm -rf "$tmp"; die "$1 embeds paths under $HOME"; fi
+    rm -rf "$tmp"
 }
 
 label() {
@@ -325,12 +349,35 @@ cmd_publish() {
     scripts/release/check-windows-binaries.sh "$dir/grafida-shell-windows-x86_64.exe" >/dev/null \
         || die "grafida-shell-windows-x86_64.exe fails check-windows-binaries.sh"
 
+    # The iOS host's XCFramework: uploaded when the tagged Package.swift names this release's asset. One naming an
+    # earlier release's asset (PHP and the bridge unchanged since) uploads nothing.
+    local php_url php_sum php_zip ios_note=""
+    php_url="$(manifest_value phpArchiveURL)"
+    php_sum="$(manifest_value phpArchiveChecksum)"
+    [[ $php_sum =~ ^[0-9a-f]{64}$ ]] || die "Package.swift's phpArchiveChecksum is not a SHA-256: '$php_sum'"
+    if [ "$php_url" = "https://github.com/grafida/shell/releases/download/$tag/$PHP_ASSET" ]; then
+        php_zip="$ROOT/ios/Artifacts/$PHP_ASSET"
+        [ -f "$php_zip" ] || die "ios/Artifacts/$PHP_ASSET is missing: it is the zip whose checksum the tagged Package.swift names"
+        [ "$(shasum -a 256 "$php_zip" | awk '{print $1}')" = "$php_sum" ] \
+            || die "ios/Artifacts/$PHP_ASSET does not match Package.swift's checksum: never rebuild it after committing the checksum"
+        check_php_zip "$php_zip"
+        cp "$php_zip" "$dir/$PHP_ASSET"
+        (cd "$dir" && shasum -a 256 "$PHP_ASSET" > "$PHP_ASSET.sha256")
+        files+=("$dir/$PHP_ASSET" "$dir/$PHP_ASSET.sha256")
+        sha_list+=("$(cat "$dir/$PHP_ASSET.sha256")")
+        ios_note=" iPadOS (experimental): $PHP_ASSET, the binary target of the Swift package at the repository root (static PHP, OpenSSL and curl; their licences are in its LICENSES folder)."
+    else
+        [[ $php_url =~ ^https://github\.com/grafida/shell/releases/download/[0-9]+\.[0-9]+\.[0-9]+/$PHP_ASSET$ ]] \
+            || die "Package.swift's phpArchiveURL is not a grafida/shell release asset: '$php_url'"
+        echo "Package.swift keeps $php_url: no XCFramework is uploaded"
+    fi
+
     if gh release view "$tag" >/dev/null 2>&1; then die "a release $tag already exists: a published release is never rewritten"; fi
     printf '%s\n' "${sha_list[@]}"
     # A draft until every asset is up, so a half-uploaded release is never visible.
     gh release create "$tag" "${files[@]}" --draft --verify-tag \
         --title "Grafida Shell $tag" \
-        --notes "Binaries of the Grafida Shell $tag (commit $commit), built by the maintainer with scripts/release/local-release.sh. Linux x86_64 and aarch64: built on Ubuntu 22.04 (glibc 2.35, WebKitGTK 4.1), with the static launcher. macOS arm64 and x86_64: each linked for macOS 12.0, ad-hoc signed by the linker only (an app signs it inside its bundle). Windows x86_64: Windows 10 22H2 or later with the WebView2 Evergreen runtime, a static CRT, unsigned (an app signs it with its installer). See CHANGELOG.md. Pin the tag and the .sha256 of each asset."
+        --notes "Binaries of the Grafida Shell $tag (commit $commit), built by the maintainer with scripts/release/local-release.sh. Linux x86_64 and aarch64: built on Ubuntu 22.04 (glibc 2.35, WebKitGTK 4.1), with the static launcher. macOS arm64 and x86_64: each linked for macOS 12.0, ad-hoc signed by the linker only (an app signs it inside its bundle). Windows x86_64: Windows 10 22H2 or later with the WebView2 Evergreen runtime, a static CRT, unsigned (an app signs it with its installer).$ios_note See CHANGELOG.md. Pin the tag and the .sha256 of each asset."
     gh release edit "$tag" --draft=false
     gh release view "$tag" --json url --jq .url
 }
