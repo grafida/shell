@@ -114,6 +114,7 @@ final class HostViewController: UIViewController {
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(handler, forURLScheme: ShellPolicy.scheme)
         configuration.websiteDataStore = .default()
+        Self.letTabReachLinks(configuration.preferences)
 
         if ShellPolicy.frameGuard {
             configuration.userContentController.addUserScript(
@@ -150,6 +151,20 @@ final class HostViewController: UIViewController {
         }
 
         webView.load(URLRequest(url: URL(string: ShellPolicy.origin + ShellPolicy.startPath)!))
+    }
+
+    /// With a hardware keyboard, Tab moves only between text fields in an iOS web view unless WebKit's "tabs to links"
+    /// preference is on (Safari's "Press Tab to highlight each item"). `WKPreferences.tabFocusesLinks` is public on macOS
+    /// but declared for macOS only; iOS WebKit implements it (its setter answers at run time, iOS 27 simulator), so it is
+    /// set through KVC behind `responds(to:)`. Should a WebKit lack it, Tab keeps the system's behaviour. Returns whether
+    /// the preference is on.
+    @discardableResult
+    static func letTabReachLinks(_ preferences: WKPreferences) -> Bool {
+        guard preferences.responds(to: NSSelectorFromString("setTabFocusesLinks:")) else { return false }
+
+        preferences.setValue(true, forKey: "tabFocusesLinks")
+
+        return (preferences.value(forKey: "tabFocusesLinks") as? Bool) == true
     }
 
     private func showError(_ failure: PHPWorker.Failure) {

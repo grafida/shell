@@ -31,6 +31,8 @@ and so on have no meaning on an iPad). Nothing about your app is hard-coded in t
 * **Secrets** belong in the Keychain (see [the PHP side](#the-php-side)). There is no desktop secret service.
 * **Files** are chosen with the system document picker and reach the worker as tokens, as on the desktop.
 * **A crashed worker is restarted** in the same process, within the budget of `worker.restart`.
+* **Tab reaches links and buttons** with a hardware keyboard, not only text fields (Safari's "Press Tab to highlight
+  each item" behaviour), so a keyboard user can move through the whole page.
 
 ## Building an app
 

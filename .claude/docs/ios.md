@@ -29,6 +29,10 @@ Read before touching `ios/`. The host is an experimental Swift package (`Grafida
 - **The scheme-task frame check reads WebKit's private `_frame`.** (`ShellSchemeHandler`, `frameMayRequest`.) Fine for
   this experimental host; a problem for App Store review. How to apply: revisit before any store distribution. The
   navigation check uses KVC `sourceFrame`; a nil source is refused, an absent selector is let through and logged once.
+- **Tab-to-links is set through KVC.** (`HostViewController.letTabReachLinks`.) `WKPreferences.tabFocusesLinks` is
+  declared for macOS only, but iOS WebKit answers `setTabFocusesLinks:` at run time (iOS 27 simulator). Without it, Tab
+  on a hardware keyboard skips links and buttons. How to apply: keep the `responds(to:)` guard; like `_frame`, revisit
+  before any store distribution; the unit test fails if WebKit's default or the selector changes.
 - **`configure --prefix` bakes the build machine's absolute paths into `libGrafidaPHP.a`** (`PHP_PREFIX` and friends in
   `build-defs.h`). Harmless for local builds. How to apply: before distributing anything, build with a neutral prefix
   and `INSTALL_ROOT`.
