@@ -162,7 +162,7 @@ struct ShellConfiguration: Equatable {
 
     /// The version reported to the page (`/_native/info`, `shell`). The shell's own version with `-ios`; a release of
     /// grafida/shell bumps it together with Cargo.toml.
-    static let shellVersion = "0.5.1-ios"
+    static let shellVersion = "0.6.0-ios"
 
     enum Problem: Error, Equatable, CustomStringConvertible {
         case manifest(ShellManifest.LoadError)

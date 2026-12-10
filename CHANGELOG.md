@@ -1,6 +1,7 @@
 shell 0.6.0
 ================================================================================
-+ Experimental iPadOS host: a Swift package that embeds PHP 8.4 and serves the app in-process
++ Experimental iPadOS host: a Swift package (repository root) that embeds PHP 8.4 and serves the app in-process
++ Release asset `GrafidaPHP.xcframework.zip`: the iPadOS host's static PHP, OpenSSL and curl, with their licences
 
 shell 0.5.1
 ================================================================================
