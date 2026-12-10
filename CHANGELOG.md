@@ -1,3 +1,7 @@
+shell 0.6.0
+================================================================================
++ Experimental iPadOS host: a Swift package that embeds PHP 8.4 and serves the app in-process
+
 shell 0.5.1
 ================================================================================
 # [MEDIUM] Windows: on a fresh install notifications reported `unsupported` and never showed a toast
