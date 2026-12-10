@@ -69,9 +69,14 @@ clean_tree() { [ -z "$(git status --porcelain)" ]; }
 # Through --config, not RUSTFLAGS: that would replace .cargo/config.toml's target rustflags (the
 # Windows static CRT), where --config's array is appended to them.
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+# With the rust-src component installed, rustc writes rust-src's local path (under the toolchain, in the home directory)
+# into the panic locations of generic standard-library code, instead of the neutral /rustc/<commit-hash> it uses
+# without it. 0.6.0's build hit this; the third remap writes the neutral form back.
+RUST_SRC_DIR="$(rustc --print sysroot)/lib/rustlib/src/rust"
+RUSTC_COMMIT="$(rustc -vV | sed -n 's/^commit-hash: //p')"
 remap_config() { # TARGET
-    printf 'target.%s.rustflags=["--remap-path-prefix=%s=/cargo", "--remap-path-prefix=%s=/src"]' \
-        "$1" "$CARGO_HOME_DIR" "$ROOT"
+    printf 'target.%s.rustflags=["--remap-path-prefix=%s=/cargo", "--remap-path-prefix=%s=/src", "--remap-path-prefix=%s=/rustc/%s"]' \
+        "$1" "$CARGO_HOME_DIR" "$ROOT" "$RUST_SRC_DIR" "$RUSTC_COMMIT"
 }
 no_home_path() { # FILE: fail if this Mac's home directory is anywhere in it
     if grep -qaF "$HOME/" "$1"; then die "$1 embeds paths under $HOME"; fi

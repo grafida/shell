@@ -23,7 +23,8 @@ Read before building, checking, smoke-testing or publishing a release.
   `WebView2Loader.dll`, the manifest, no automation marker), and is **not smoke-tested**:
   `smoke-windows.sh` (the packaged layout, a `.cmd` running the fake worker's `page` mode) needs
   Windows, so the published `.exe` has not run before release unless someone runs it in a guest.
-  Host builds remap `$CARGO_HOME` and the checkout to `/cargo` and `/src` (through `--config`, never
+  Host builds remap `$CARGO_HOME` and the checkout to `/cargo` and `/src`, and rust-src's local path to
+  `/rustc/<commit-hash>` (with rust-src installed, rustc embeds its home-directory path; 0.6.0 hit it) (through `--config`, never
   `RUSTFLAGS`, which would drop the Windows static CRT); `publish` refuses an asset holding `$HOME`
   or a macOS asset not linked against SDK 15.5. It uploads
   `grafida-{shell,launcher}-linux-{x86_64,aarch64}`, `grafida-shell-macos-{arm64,x86_64}` and
