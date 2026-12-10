@@ -54,6 +54,20 @@ struct ShellManifest: Decodable, Equatable {
         init(from decoder: any Decoder) throws {}
     }
 
+    /// `webview.frameGuard` (default on): only the app's own frames may show or request its pages.
+    struct WebView: Decodable, Equatable {
+        var frameGuard = true
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            frameGuard = try container.decodeIfPresent(Bool.self, forKey: .frameGuard) ?? true
+        }
+
+        private enum CodingKeys: String, CodingKey { case frameGuard }
+    }
+
     var id: String
     var title: String
     var scheme: String
@@ -62,6 +76,7 @@ struct ShellManifest: Decodable, Equatable {
     var deepLinks: DeepLinks?
     var notifications: Notifications?
     var worker = Worker()
+    var webview = WebView()
 
     enum LoadError: Error, Equatable, CustomStringConvertible {
         case missing
@@ -87,6 +102,7 @@ struct ShellManifest: Decodable, Equatable {
         deepLinks = try container.decodeIfPresent(DeepLinks.self, forKey: .deepLinks)
         notifications = try container.decodeIfPresent(Notifications.self, forKey: .notifications)
         worker = try container.decodeIfPresent(Worker.self, forKey: .worker) ?? Worker()
+        webview = try container.decodeIfPresent(WebView.self, forKey: .webview) ?? WebView()
 
         guard startPath.hasPrefix("/") else {
             throw DecodingError.dataCorruptedError(forKey: .startPath, in: container, debugDescription: "startPath must start with /")
@@ -98,7 +114,7 @@ struct ShellManifest: Decodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, scheme, startPath, noStorePaths, deepLinks, notifications, worker
+        case id, title, scheme, startPath, noStorePaths, deepLinks, notifications, worker, webview
     }
 
     init(id: String, title: String, scheme: String) {
@@ -210,7 +226,7 @@ struct ShellConfiguration: Equatable {
 
     /// Hands the manifest's values to the process-wide policy.
     func apply() {
-        ShellPolicy.configure(scheme: manifest.scheme, noStorePaths: manifest.noStorePaths, startPath: manifest.startPath)
+        ShellPolicy.configure(scheme: manifest.scheme, noStorePaths: manifest.noStorePaths, startPath: manifest.startPath, frameGuard: manifest.webview.frameGuard)
         DeepLinks.configure(schemes: manifest.deepLinks?.schemes ?? [])
     }
 }

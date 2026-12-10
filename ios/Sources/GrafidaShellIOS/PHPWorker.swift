@@ -25,7 +25,11 @@ final class PHPWorker: @unchecked Sendable {
         var maxBodyBytes: UInt64 = FrameProtocol.defaultMaxBodyBytes
         var logCapacity = 200
         /// Write each log line to stderr as `[worker] ...`.
+        #if DEBUG
         var echoLog = true
+        #else
+        var echoLog = false
+        #endif
 
         init(script: String, identifier: String = "grafida.shell") {
             self.script = script
@@ -461,7 +465,12 @@ final class PHPWorker: @unchecked Sendable {
                     fputs("[worker] \(text)\n", stderr)
                 }
 
+                // A worker's stderr can carry what the user typed or fetched: private outside Debug builds.
+                #if DEBUG
                 logger.info("\(text, privacy: .public)")
+                #else
+                logger.info("\(text, privacy: .private)")
+                #endif
             }
 
             while true {

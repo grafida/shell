@@ -16,8 +16,13 @@ enum ShellPolicy {
     /// `shell.json`: `startPath`.
     nonisolated(unsafe) private(set) static var startPath = "/"
 
+    /// `shell.json`: `webview.frameGuard`. On: only the app's own frames may show its pages (the frame buster and
+    /// `frame-ancestors 'self'`) and only they, or the main frame, may navigate to or request them.
+    nonisolated(unsafe) private(set) static var frameGuard = true
+
     /// Takes the app-specific values from its manifest. Call once at start-up, before the first request.
-    static func configure(scheme: String, noStorePaths: [String], startPath: String) {
+    static func configure(scheme: String, noStorePaths: [String], startPath: String, frameGuard: Bool = true) {
+        self.frameGuard = frameGuard
         self.scheme = scheme
         self.origin = scheme + "://app"
         self.noStorePaths = noStorePaths
@@ -148,6 +153,51 @@ enum ShellPolicy {
         externalURL(url).map(Decision.openExternally) ?? .refuse
     }
 
+    /// Whether a frame whose security origin is `protocol://host` is the app itself. Compared member by member, as
+    /// WebKit reports them, so `shell://app.evil` is not the app (`navigation::frame_is_app`).
+    static func frameIsApp(protocol frameProtocol: String, host: String) -> Bool {
+        guard let range = origin.range(of: "://") else { return false }
+
+        return frameProtocol == origin[..<range.lowerBound] && host == origin[range.upperBound...]
+    }
+
+    /// A navigation action known to target a subframe (`navigation::for_subframe_navigation`). The layered
+    /// `forNavigation` rule, except that, while `frameGuard` is on, a frame may only be sent to the app's own pages by
+    /// the app: `sourceIsApp` is whether the frame that started the navigation has the app's origin. `nil`, WebKit
+    /// naming no source, is refused too (WebKit names the parent even for an iframe's initial load, so a nameless
+    /// source is not something the app's own page produces).
+    static func forSubframeNavigation(url: String, user: Bool, sourceIsApp: Bool?) -> Decision {
+        if frameGuard, classify(url) == .app, sourceIsApp != true {
+            return .refuse
+        }
+
+        return forNavigation(url: url, user: user)
+    }
+
+    /// What `WKURLSchemeTask`'s private `_frame` told about the frame that made a request.
+    enum RequestFrame: Equatable {
+        /// WebKit has no `_frame` on the task (the private selector is gone).
+        case unavailable
+        /// The selector exists but names no frame.
+        case none
+        case frame(isMainFrame: Bool, protocol: String, host: String)
+    }
+
+    /// Whether a request for one of the app's URLs may be answered, given its frame (`navigation::frame_may_request`
+    /// and the scheme handler's `frame_may_request`): the main frame always, a subframe only with the app's origin.
+    /// A foreign embed's `<img src>` or `no-cors` fetch carries neither `Origin` nor `Sec-Fetch-Site` on WKWebView, so
+    /// the frame is the only thing that gives it away. `unavailable` lets the request through (the app does not go
+    /// dark when WebKit drops the selector); `none` refuses it. Always true while `frameGuard` is off.
+    static func frameMayRequest(_ frame: RequestFrame) -> Bool {
+        guard frameGuard else { return true }
+
+        switch frame {
+        case .unavailable: return true
+        case .none: return false
+        case let .frame(isMainFrame, frameProtocol, host): return isMainFrame || frameIsApp(protocol: frameProtocol, host: host)
+        }
+    }
+
     /// A navigation action in any frame; `user` is true for a link click, a form submission or a gesture.
     static func forNavigation(url: String, user: Bool) -> Decision {
         switch (classify(url), user) {
@@ -232,7 +282,7 @@ enum ShellPolicy {
             headers["cache-control"] = ["no-store"]
         }
 
-        if !setsFramingPolicy(headers) {
+        if frameGuard, !setsFramingPolicy(headers) {
             headers["content-security-policy", default: []].append(noForeignFraming)
         }
 

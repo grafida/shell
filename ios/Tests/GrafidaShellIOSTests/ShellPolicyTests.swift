@@ -119,6 +119,65 @@ final class ShellPolicyTests: ConfiguredTestCase {
         XCTAssertNil(ShellPolicy.externalURL("https:///nohost"))
         XCTAssertEqual(ShellPolicy.externalURL("https://example.com/a\\b"), "https://example.com/a%5Cb")
     }
+
+    // MARK: Frame source checks (M1)
+
+    func testOnlyTheMainFrameAndTheAppsOwnFramesMayRequestTheApp() {
+        XCTAssertTrue(ShellPolicy.frameMayRequest(.frame(isMainFrame: true, protocol: "", host: "")))
+        XCTAssertTrue(ShellPolicy.frameMayRequest(.frame(isMainFrame: true, protocol: "https", host: "example.com")))
+        XCTAssertTrue(ShellPolicy.frameMayRequest(.frame(isMainFrame: false, protocol: "shell", host: "app")))
+        // A foreign embed, a sandboxed (opaque) srcdoc frame, and look-alikes of the app's origin.
+        XCTAssertFalse(ShellPolicy.frameMayRequest(.frame(isMainFrame: false, protocol: "https", host: "www.youtube.com")))
+        XCTAssertFalse(ShellPolicy.frameMayRequest(.frame(isMainFrame: false, protocol: "", host: "")))
+        XCTAssertFalse(ShellPolicy.frameMayRequest(.frame(isMainFrame: false, protocol: "shell", host: "app.evil")))
+        XCTAssertFalse(ShellPolicy.frameMayRequest(.frame(isMainFrame: false, protocol: "shellx", host: "app")))
+        // WebKit names no frame: refused; no selector at all: let through (and logged once by the handler).
+        XCTAssertFalse(ShellPolicy.frameMayRequest(.none))
+        XCTAssertTrue(ShellPolicy.frameMayRequest(.unavailable))
+    }
+
+    func testFrameGuardOffLetsEveryFrameRequestAndNavigate() {
+        ShellPolicy.configure(scheme: "shell", noStorePaths: [], startPath: "/", frameGuard: false)
+        defer { TestConfig.apply() }
+
+        XCTAssertTrue(ShellPolicy.frameMayRequest(.none))
+        XCTAssertTrue(ShellPolicy.frameMayRequest(.frame(isMainFrame: false, protocol: "https", host: "example.com")))
+        XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://app/x", user: false, sourceIsApp: false), .allow)
+        XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://app/x", user: false, sourceIsApp: nil), .allow)
+        // No framing header either: the desktop drops it with the guard.
+        XCTAssertNil(ShellPolicy.responseFields(for: [:], url: "shell://app/")["content-security-policy"])
+    }
+
+    func testFrameGuardOnAddsTheFramingHeader() {
+        XCTAssertEqual(ShellPolicy.responseFields(for: [:], url: "shell://app/")["content-security-policy"], "frame-ancestors 'self'")
+    }
+
+    func testForeignFrameCannotSendASubframeToTheApp() {
+        XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://app/api/export", user: false, sourceIsApp: false), .refuse)
+        XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://app/api/export", user: true, sourceIsApp: false), .refuse)
+        // A nameless source is not something the app's own page produces.
+        XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://app/embed.html", user: false, sourceIsApp: nil), .refuse)
+        XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://app/embed.html", user: false, sourceIsApp: true), .allow)
+
+        // Everything else is the layered rule, whoever asks.
+        for source in [true, false, nil] as [Bool?] {
+            XCTAssertEqual(
+                ShellPolicy.forSubframeNavigation(url: "https://youtu.be/x", user: false, sourceIsApp: source),
+                ShellPolicy.forNavigation(url: "https://youtu.be/x", user: false)
+            )
+            XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "about:blank", user: false, sourceIsApp: source), .allow)
+            XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://apple/", user: false, sourceIsApp: source), .refuse)
+        }
+
+        XCTAssertEqual(ShellPolicy.forSubframeNavigation(url: "shell://app.evil/", user: false, sourceIsApp: false), .refuse)
+    }
+
+    func testFrameIsAppComparesMembersExactly() {
+        XCTAssertTrue(ShellPolicy.frameIsApp(protocol: "shell", host: "app"))
+        XCTAssertFalse(ShellPolicy.frameIsApp(protocol: "shell", host: "app.evil"))
+        XCTAssertFalse(ShellPolicy.frameIsApp(protocol: "shell", host: ""))
+        XCTAssertFalse(ShellPolicy.frameIsApp(protocol: "", host: "app"))
+    }
 }
 
 final class NativeEndpointsTests: ConfiguredTestCase {

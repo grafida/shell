@@ -112,6 +112,17 @@ final class ShellManifestTests: XCTestCase {
         XCTAssertNil(DeepLinks.accept("shell://app/"))
     }
 
+    func testFrameGuardDefaultsOnAndTheManifestCanTurnItOff() throws {
+        XCTAssertTrue(try decode(#"{"id":"a.b","title":"T","scheme":"s"}"#).webview.frameGuard)
+        XCTAssertTrue(try decode(#"{"id":"a.b","title":"T","scheme":"s","webview":{"devtools":false}}"#).webview.frameGuard)
+        XCTAssertFalse(try decode(#"{"id":"a.b","title":"T","scheme":"s","webview":{"frameGuard":false}}"#).webview.frameGuard)
+
+        let configuration = ShellConfiguration(manifest: try decode(#"{"id":"a.b","title":"T","scheme":"s","webview":{"frameGuard":false}}"#), workerScript: "w.php")
+        configuration.apply()
+        defer { TestConfig.apply() }
+        XCTAssertFalse(ShellPolicy.frameGuard)
+    }
+
     func testNoDeepLinksMeansNoSchemeIsAccepted() throws {
         ShellConfiguration(manifest: try decode(#"{"id":"a.b","title":"X","scheme":"x"}"#), workerScript: "w.php").apply()
         defer { TestConfig.apply() }

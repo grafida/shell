@@ -114,9 +114,12 @@ final class HostViewController: UIViewController {
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(handler, forURLScheme: ShellPolicy.scheme)
         configuration.websiteDataStore = .default()
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: ShellPolicy.frameBuster(), injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        )
+
+        if ShellPolicy.frameGuard {
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: ShellPolicy.frameBuster(), injectionTime: .atDocumentStart, forMainFrameOnly: false)
+            )
+        }
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
@@ -238,7 +241,20 @@ extension HostViewController: WKNavigationDelegate {
             return
         }
 
-        switch ShellPolicy.forNavigation(url: url, user: user) {
+        // A subframe may only be sent to the app's pages by a frame of the app (M1): a foreign frame's `location = ...`
+        // or the initial load of an iframe it embeds would make WebKit request them with no `Origin`.
+        let decision: ShellPolicy.Decision
+
+        if let target = navigationAction.targetFrame, !target.isMainFrame {
+            // `sourceFrame` is declared non-null; ask through KVC so a nil from WebKit stays nil.
+            let source = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
+            let sourceIsApp = source.map { ShellPolicy.frameIsApp(protocol: $0.securityOrigin.protocol, host: $0.securityOrigin.host) }
+            decision = ShellPolicy.forSubframeNavigation(url: url, user: user, sourceIsApp: sourceIsApp)
+        } else {
+            decision = ShellPolicy.forNavigation(url: url, user: user)
+        }
+
+        switch decision {
         case .allow:
             decisionHandler(.allow)
         case let .openExternally(external):
@@ -258,11 +274,15 @@ extension HostViewController: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        #if DEBUG
         fputs("[host] navigation failed: \(error.localizedDescription)\n", stderr)
+        #endif
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        #if DEBUG
         fputs("[host] provisional navigation failed: \(error.localizedDescription)\n", stderr)
+        #endif
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
