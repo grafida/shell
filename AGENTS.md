@@ -2,7 +2,7 @@
 
 A small, app-agnostic native desktop shell in **Rust (tao/rfd, with the system webview built by the
 shell itself: WebKitGTK on Linux, WKWebView through objc2 on macOS, WebView2 through webview2-com on
-Windows)**: window + system webview,
+Windows; `ios/` is an experimental Swift package for iPadOS)**: window + system webview,
 a custom scheme serving the app at `<scheme>://app`, a supervised PHP **worker** process spoken to
 over length-prefixed frames on stdin/stdout, native endpoints under `/_native/*`, menus and failure
 alerts. Grafida is consumer #1 (umbrella issue grafida/grafida#82); nothing Grafida-specific may be
@@ -18,6 +18,7 @@ code it covers. Their rules are as binding as the ones below.
 - `.claude/docs/linux.md` — the Linux webview (`src/linux/`), the `shell://` request map, clipboard and file drops, the navigation policy, KDE decoration, and process-wide settings.
 - `.claude/docs/macos.md` — WKWebView (`src/macos/`), the Blob guard, macOS menus and key routing, spell checking, and run-time selectors.
 - `.claude/docs/windows.md` — WebView2 (`src/windows/`), its scheme bridge, navigation, keys and context menu, the worker Job Object and spawn (`spawn.rs`), the application manifest, and packaged paths.
+- `.claude/docs/ios.md` — the experimental iPadOS host (`ios/`): the Swift package, the static PHP XCFramework, the C bridge, the frame checks and the log rules.
 - `.claude/docs/dev-tooling.md` — the automation channel (`src/automation.rs`) and the `scripts/dev/parity-*.sh` scripts.
 
 ## Rules that are not guessable from the code

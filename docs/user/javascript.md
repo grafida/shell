@@ -312,7 +312,7 @@ somewhere else:
 Embedded `<iframe>`s load normally, but a request carrying a foreign `Origin` header, or `Sec-Fetch-Site: cross-site`,
 is answered `403 cross_origin` by the shell. Not every webview sends `Sec-Fetch-Site` (WKWebView on macOS does not), and
 browsers send no `Origin` on a plain GET, so keep your GET handlers side-effect free: change state with `POST` plus a
-custom header, which forces a CORS preflight that the shell refuses from a foreign page. On macOS the shell also
+custom header, which forces a CORS preflight that the shell refuses from a foreign page. On macOS (and in the experimental iPadOS host) the shell also
 refuses any request for `<scheme>://app` made from a foreign frame (its navigation, an `<img>`, a `fetch`), since
 there it can see which frame asked. Nor can a foreign frame show your pages inside itself: a script the shell puts
 into every frame empties one of your pages that has a foreign frame above it, before your own scripts run. Your own

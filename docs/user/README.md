@@ -52,6 +52,7 @@ path (`/_native/*`) that the shell answers itself. The [architecture](architectu
 7. [Packaging](packaging.md): build installable packages and sign them.
 8. [Getting signing certificates](code-signing.md): Apple Developer ID and notarisation, Azure Artifact Signing.
 9. [Troubleshooting](troubleshooting.md): logs, alerts, and what the error codes mean.
+10. [The iPadOS host](ios.md) (experimental): run your app on an iPad, with PHP embedded in the app.
 
 Reference material for people who want to go deeper: the [wire protocol v1](../../protocol/v1.md) between the shell and
 the worker, and the [architecture decision record](../adr/0001-shell-stack.md) explaining why the shell is built the

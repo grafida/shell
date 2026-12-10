@@ -10,6 +10,8 @@ The application runs inside a window with a system webview, serves the app over 
 
 This shell was originally written for [Akeeba Grafida](https://github.com/grafida/grafida), but is made deliberately generic so it can be used by anyone. It draws heavy inspiration from [Boson](https://bosonphp.com) and aims to replace it – at least the parts we are using in our own software.
 
+An **experimental** iPadOS host, which embeds PHP in the app and is not supported, is described in [the iPadOS host](docs/user/ios.md).
+
 ## Getting started
 
 Start with the [user documentation](docs/user/README.md): how the pieces fit together, how to start a project, the

@@ -25,7 +25,7 @@ mainly foreign content embedded in the page.
 * **Keep `GET` handlers free of side effects.** Change state with `POST` and a custom header. Not every webview tells
   the shell which frame sent a request, and a `GET` from a foreign frame may carry no `Origin`. The shell answers
   `403 cross_origin` to a request with a foreign `Origin`, and to one with no `Origin` that says
-  `Sec-Fetch-Site: cross-site`. WKWebView (macOS) does not send that header; there the shell refuses a foreign
+  `Sec-Fetch-Site: cross-site`. WKWebView (macOS, and the experimental iPadOS host) does not send that header; there the shell refuses a foreign
   frame's requests by the frame they come from instead, unless `webview.frameGuard` is `false` (see
   [Links and navigation](javascript.md#links-and-navigation)).
 * **Never take a file path from the page.** Files reach your worker as tokens that the shell resolves itself (see

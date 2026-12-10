@@ -128,7 +128,7 @@ shell puts into every frame empties such a page before any of its own scripts ru
 
 Your own framing header does not *allow* foreign framing: the script still applies. To let other pages frame yours, set
 `webview.frameGuard` to `false`. Do not count on your own `frame-ancestors` or `X-Frame-Options` to *forbid* framing
-either: WKWebView (macOS) ignores both on your app's responses, although it enforces the rest of your
+either: WKWebView (macOS, and the experimental iPadOS host) ignores both on your app's responses, although it enforces the rest of your
 `Content-Security-Policy`.
 
 ### `Headers`
