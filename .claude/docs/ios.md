@@ -45,7 +45,8 @@ Read before touching `ios/` or the root `Package.swift`. The host is an experime
 - **The build tree is outside the home directory** (`/tmp/grafida-shell-ios-php`, `GRAFIDA_PHP_BUILD_ROOT`). Why: PHP
   records its prefix and configure command, OpenSSL its directories and the compiler every `__FILE__`, and the
   XCFramework is published. How to apply: `build-php.sh` refuses a build root under `$HOME` and an XCFramework that
-  holds `$HOME`; keep both checks.
+  holds `$HOME`, and a build tree that is a symlink or not the account's own (`/tmp` is shared: another account
+  could plant libraries); it sets the tree to 0700 before `--clean` deletes in it. Keep these checks.
 - **The Debug-only `--run-script` hook reads no manifest**, so it uses the package's default body limit (128 MiB), not
   the app's. Do not read limits from a run made through it.
 - **Worker log lines are `.private` outside Debug** (unified log), and the stderr echo is Debug-only. Why: lines can

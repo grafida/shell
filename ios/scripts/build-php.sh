@@ -71,17 +71,30 @@ done
 
 log() { printf '\n==> %s\n' "$*"; }
 
-if ((DO_CLEAN)); then
-	log "Cleaning $BUILD_ROOT (keeping downloads/)"
-	rm -rf "$SRC_ROOT" "$BUILD_ROOT/prefix" "$BUILD_ROOT/work" "$BUILD_ROOT/lib" "$ARTIFACTS"
-fi
-
 case "$BUILD_ROOT" in
 	"$HOME" | "$HOME"/*)
 		echo "The build tree must not be under the home directory ($BUILD_ROOT): its path is recorded in the archives." >&2
 		exit 2
 		;;
 esac
+
+# /tmp is shared with every account on the Mac: the build tree must be this account's own directory, not a symlink, and
+# writable by no one else, or another account could place libraries in it that end up in a published XCFramework.
+if [[ -L "$BUILD_ROOT" ]]; then
+	echo "The build tree is a symlink ($BUILD_ROOT): remove it." >&2
+	exit 2
+fi
+mkdir -p -m 700 "$BUILD_ROOT"
+if [[ -L "$BUILD_ROOT" || ! -O "$BUILD_ROOT" ]]; then
+	echo "The build tree ($BUILD_ROOT) is not this account's own directory: remove it, or set GRAFIDA_PHP_BUILD_ROOT." >&2
+	exit 2
+fi
+chmod 700 "$BUILD_ROOT"
+
+if ((DO_CLEAN)); then
+	log "Cleaning $BUILD_ROOT (keeping downloads/)"
+	rm -rf "$SRC_ROOT" "$BUILD_ROOT/prefix" "$BUILD_ROOT/work" "$BUILD_ROOT/lib" "$ARTIFACTS"
+fi
 
 mkdir -p "$DOWNLOADS" "$SRC_ROOT" "$BUILD_ROOT/prefix" "$BUILD_ROOT/work"
 
