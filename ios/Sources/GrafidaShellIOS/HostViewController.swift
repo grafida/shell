@@ -130,6 +130,8 @@ final class HostViewController: UIViewController {
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
         webView.scrollView.backgroundColor = .systemBackground
+        // The page is laid out over the whole web view: no inset for the home indicator (see the constraints below).
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
 
         #if DEBUG
         webView.isInspectable = true
@@ -138,10 +140,13 @@ final class HostViewController: UIViewController {
         view.addSubview(webView)
 
         NSLayoutConstraint.activate([
+            // Below the status bar, but down to the screen's bottom edge: stopping at the safe area left an empty strip
+            // above the home indicator that made the page look cut off. The display's rounded corners clip a few pixels
+            // of the page's bottom corners instead, and the home indicator floats over the page as in other apps.
             webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
 
         self.webView = webView
