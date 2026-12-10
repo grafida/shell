@@ -1,0 +1,4 @@
+module GrafidaPHP {
+	header "grafida_bridge.h"
+	export *
+}
